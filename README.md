@@ -1,137 +1,181 @@
 # AI Invoice Processor
 
-An API that turns invoice PDFs into validated, reviewable records with FastAPI, Amazon Bedrock, PostgreSQL, and Docker Compose.
+An AI-powered invoice processing API built with FastAPI, Amazon Bedrock, PostgreSQL, and Docker Compose. The application extracts structured information from PDF invoices, validates extracted data, detects potential duplicates, and provides a human review workflow.
 
-## Problem & Solution
+## Problem Statement
 
-- **Problem:** Manual invoice entry is repetitive and makes missed fields and duplicate submissions hard to catch.
-- **Approach:** The service extracts invoice data from PDFs, validates it, detects likely duplicates, and flags records for review.
-- **Outcome:** Reviewers get a consistent API workflow to correct, approve, or reject invoice records.
+Manual invoice processing involves repetitive data entry and validation. It can lead to missing information, inconsistent records, duplicate submissions, and delays in approval workflows.
 
-## Screenshots
+Automating invoice extraction alone is not sufficient. Extracted information must also be validated, stored reliably, and made available for human review before approval.
 
-<table>
-  <tr>
-    <td align="center" valign="top">
-      <img src="docs/screenshots/api-documentation.png" alt="API Documentation" width="420">
-      <br><sub>API Documentation</sub>
-    </td>
-    <td align="center" valign="top">
-      <img src="docs/screenshots/invoice-list.png" alt="Invoice List" width="420">
-      <br><sub>Invoice List</sub>
-    </td>
-  </tr>
-  <tr>
-    <td align="center" valign="top">
-      <img src="docs/screenshots/invoice-list-details.png" alt="Approved Invoice Details" width="420">
-      <br><sub>Approved Invoice Details</sub>
-    </td>
-    <td align="center" valign="top">
-      <img src="docs/screenshots/duplicate-detection.png" alt="Duplicate Detection" width="420">
-      <br><sub>Duplicate Detection</sub>
-    </td>
-  </tr>
-  <tr>
-    <td align="center" valign="top">
-      <img src="docs/screenshots/human-review-workflow.png" alt="Human Review Workflow" width="420">
-      <br><sub>Human Review Workflow</sub>
-    </td>
-    <td align="center" valign="top">
-      <img src="docs/screenshots/github-actions-passing.png" alt="GitHub Actions CI" width="420">
-      <br><sub>GitHub Actions CI</sub>
-    </td>
-  </tr>
-</table>
+## Solution
 
-## Architecture Diagram
+AI Invoice Processor implements an API-driven invoice processing workflow that combines document extraction, AI-powered data processing, database persistence, and human oversight.
+
+The application:
+
+- Accepts PDF invoices through a FastAPI endpoint.
+- Validates uploaded files before processing.
+- Extracts PDF text using `pypdf`.
+- Uses Amazon Bedrock Converse to generate structured invoice data.
+- Validates extracted information before persistence.
+- Detects potential duplicate invoices.
+- Stores invoice records in PostgreSQL using SQLAlchemy.
+- Flags records requiring human review.
+- Supports invoice correction, approval, and rejection through API endpoints.
+- Provides authenticated access to invoice records and uploaded PDF files.
+
+## Architecture
 
 ![AI Invoice Processor Architecture](docs/screenshots/ai-invoice-processor-architecture.png)
 
-### Architecture Notes
+### Processing Workflow
 
-The application follows this processing workflow:
+1. **PDF Upload:** A client submits an invoice through the FastAPI upload endpoint.
+2. **File Validation:** The API checks file type, PDF content, and maximum upload size.
+3. **Text Extraction:** `pypdf` extracts text from the uploaded document.
+4. **AI Processing:** Amazon Bedrock Converse processes the extracted text and returns structured invoice information.
+5. **Data Validation:** The application validates the extracted fields.
+6. **Duplicate Detection:** Potential duplicate invoices are identified and flagged for review.
+7. **Database Persistence:** SQLAlchemy stores invoice records in PostgreSQL.
+8. **Record Retrieval:** Authorized users retrieve invoice information and associated PDF files.
+9. **Human Review:** Authorized users can correct, approve, or reject invoice records.
 
-1. A client uploads a PDF invoice through the FastAPI endpoint.
-2. The API validates the uploaded file.
-3. `pypdf` extracts the invoice text.
-4. Amazon Bedrock processes the extracted text and returns structured invoice information.
-5. The application validates the extracted information and checks for potential duplicates.
-6. SQLAlchemy stores the invoice record in PostgreSQL.
-7. The invoice can be retrieved and reviewed through the API.
-8. An authorized user can approve or reject the invoice through the review endpoint.
+## Screenshots
 
+| API Documentation | Invoice List |
+|:---:|:---:|
+| ![API Documentation](docs/screenshots/api-documentation.png) | ![Invoice List](docs/screenshots/invoice-list.png) |
+| Approved Invoice Details | Duplicate Detection |
+| ![Approved Invoice Details](docs/screenshots/invoice-list-details.png) | ![Duplicate Detection](docs/screenshots/duplicate-detection.png) |
+| Human Review Workflow | GitHub Actions CI |
+| ![Human Review Workflow](docs/screenshots/human-review-workflow.png) | ![GitHub Actions CI](docs/screenshots/github-actions-passing.png) |
 
-## Project Details
+## Features
 
-### Features
+### Document Processing
 
+- PDF invoice upload through REST API.
+- File type and PDF content validation.
+- Maximum upload size of 10 MB.
+- PDF text extraction using `pypdf`.
+- AI-powered structured data extraction through Amazon Bedrock Converse.
 
-- **PDF invoice upload:** Accepts PDF files through a REST API.
-- **PDF validation:** Checks file type, PDF content, and file size before processing. Maximum upload size is 10 MB.
-- **Text extraction:** Extracts text from uploaded PDF invoices using `pypdf`.
-- **AI-powered extraction:** Uses Amazon Bedrock Converse to extract structured invoice information.
-- **Data validation:** Validates extracted invoice information before persistence.
-- **Duplicate detection:** Identifies potential duplicate invoices and flags them for review.
-- **PostgreSQL persistence:** Stores invoice records in a relational database using SQLAlchemy.
-- **Human review:** Supports approval and rejection of invoices.
-- **API access control:** Requires `X-API-Key` for invoice data and actions; authentication fails closed when no key is configured.
-- **Correction workflow:** Allows valid corrections to return flagged invoices to review.
-- **PDF retrieval:** Stores the generated upload name with each invoice and exposes an authenticated file endpoint.
-- **Paginated listing:** Bounds invoice list responses with `offset` and `limit`.
-- **Review protection:** Prevents approval when an invoice requires review.
-- **REST API documentation:** Provides interactive API documentation through FastAPI.
-- **Automated tests:** Uses pytest with an isolated SQLite test database and mocked external dependencies.
-- **Containerization:** Runs the application and PostgreSQL using Docker Compose.
-- **Database migrations:** Uses Alembic to manage database schema changes.
-- **Continuous integration:** GitHub Actions runs the automated tests and validates the Terraform configuration.
+### Data Validation and Duplicate Detection
 
+- Validation of AI-extracted invoice information.
+- Detection of potential duplicate invoices.
+- Review flags for records requiring additional verification.
+- Correction workflow for invoices requiring review.
 
-### Technology stack
+### Database and Record Management
 
+- PostgreSQL persistence.
+- SQLAlchemy ORM integration.
+- Alembic database migrations.
+- Individual invoice retrieval.
+- Paginated invoice listing using `offset` and `limit`.
+- Authenticated retrieval of stored invoice PDFs.
+
+### Human Review
+
+- Invoice approval and rejection.
+- Review protection that prevents approval when an invoice requires review.
+- Correction of flagged invoice records.
+- Valid corrections return invoices to `pending_review`.
+
+### Security and Access Control
+
+- API key authentication through the `X-API-Key` header.
+- Authentication fails closed when no API key is configured.
+- Protected invoice data and review endpoints.
+- Public health endpoint.
+- File upload validation.
+
+### Development and Automation
+
+- Docker Compose application and database services.
+- Automated tests using pytest.
+- Isolated SQLite test database.
+- Mocked external dependencies.
+- GitHub Actions continuous integration.
+- Terraform formatting and configuration validation.
+
+## Technology Stack
 
 | Component | Technology |
 |---|---|
 | Backend API | FastAPI |
-| Programming language | Python |
-| AI integration | Amazon Bedrock Converse |
-| AI model | Amazon Nova Micro inference profile |
-| PDF processing | pypdf |
+| Programming Language | Python 3.12 |
+| AI Integration | Amazon Bedrock Converse |
+| AI Model | Amazon Nova Micro inference profile |
+| PDF Processing | pypdf |
 | Database | PostgreSQL |
 | ORM | SQLAlchemy |
-| Database migrations | Alembic |
+| Database Migrations | Alembic |
 | Testing | pytest |
-| Test database | SQLite |
+| Test Database | SQLite |
 | Containers | Docker and Docker Compose |
-| Infrastructure as code | Terraform |
+| Infrastructure as Code | Terraform |
 | CI/CD | GitHub Actions |
 
-### API Endpoints
-
+## API Endpoints
 
 | Method | Endpoint | Description |
 |---|---|---|
-| GET | `/health` | Health check |
+| GET | `/health` | Application health check |
 | POST | `/invoices/upload` | Upload and process a PDF invoice |
-| GET | `/invoices/` | Retrieve invoice records |
+| GET | `/invoices/` | Retrieve paginated invoice records |
 | GET | `/invoices/{invoice_id}` | Retrieve an individual invoice |
 | GET | `/invoices/{invoice_id}/file` | Retrieve the stored PDF |
-| PATCH | `/invoices/{invoice_id}` | Correct an invoice that needs review |
+| PATCH | `/invoices/{invoice_id}` | Correct an invoice requiring review |
 | POST | `/invoices/{invoice_id}/review` | Approve or reject an invoice |
 
-All `/invoices` routes require an `X-API-Key` header. `/health` remains public. The invoice list accepts `offset` and `limit` (maximum 100). Valid corrections return the invoice to `pending_review`.
+All `/invoices` endpoints require an `X-API-Key` header. The `/health` endpoint remains publicly accessible.
 
-#### Interactive API documentation
+The invoice listing endpoint supports:
 
-When the application is running, open:
+- `offset` for pagination position.
+- `limit` for the number of records returned.
+- Maximum page size of 100 records.
+
+Valid corrections return the invoice to `pending_review` for another review decision.
+
+### Interactive API Documentation
+
+Once the application is running:
 
 - Swagger UI: `http://localhost:8001/docs`
 - ReDoc: `http://localhost:8001/redoc`
 
+## Project Structure
 
-### Local Development
+The repository is organized around application logic, database management, testing, infrastructure configuration, and documentation.
 
+```text
+ai-invoice-processor/
+├── app/
+│   ├── main.py
+│   └── ...
+├── docs/
+│   └── screenshots/
+├── terraform/
+├── tests/
+├── alembic/
+├── .github/
+│   └── workflows/
+├── requirements.txt
+├── docker-compose.yml
+├── .env.example
+├── .gitignore
+└── README.md
+```
 
-#### Requirements
+*Note: The structure above is a logical overview. Retain the exact directory and file names from the repository when updating this section.*
+
+## Local Development
+
+### Requirements
 
 - Python 3.12
 - PostgreSQL
@@ -139,103 +183,124 @@ When the application is running, open:
 - AWS account with access to Amazon Bedrock
 - AWS credentials configured locally for Bedrock access
 
-#### Clone the repository
+### 1. Clone the Repository
 
 ```bash
 git clone https://github.com/umararshad0/ai-invoice-processor.git
 cd ai-invoice-processor
 ```
 
-#### Create and activate a virtual environment
+### 2. Create a Virtual Environment
 
 ```bash
 python3 -m venv venv
 source venv/bin/activate
 ```
 
-#### Install dependencies
+### 3. Install Dependencies
 
 ```bash
 pip install -r requirements.txt
 ```
 
-#### Configure environment variables
+### 4. Configure Environment Variables
 
-Create your local environment configuration using the project's example configuration:
+Create a local environment file:
 
 ```bash
 cp .env.example .env
 ```
 
-Set a long random `API_KEY` (for example, generate one with `openssl rand -hex 32`) and update the database and AWS settings. Keep real credentials and secrets out of Git. Invoice PDFs can contain sensitive financial and personal data; use synthetic samples for demos and define a retention and deletion policy before processing real invoices.
+Configure the required application settings, including:
 
-#### Run database migrations
+- API key
+- Database connection
+- AWS region
+- Bedrock model or inference profile configuration
+
+Generate a random API key:
+
+```bash
+openssl rand -hex 32
+```
+
+Keep real credentials and secrets outside version control.
+
+Invoice PDFs may contain sensitive financial and personal information. Use synthetic documents for demonstrations and establish appropriate retention, access, and deletion policies before processing real invoices.
+
+### 5. Run Database Migrations
 
 ```bash
 alembic upgrade head
 ```
 
-#### Start the application
+### 6. Start the Application
 
 ```bash
 uvicorn app.main:app --reload
 ```
 
-The API is available at the address printed by Uvicorn. The Docker Compose setup described below uses port `8001` on the host.
+The API starts at the address printed by Uvicorn.
 
+The Docker Compose configuration uses port `8001` on the host.
 
-### Docker Compose
-
+## Docker Compose Deployment
 
 Docker Compose runs the FastAPI application and PostgreSQL database as separate services.
 
-Start the services:
+### Start the Services
 
 ```bash
 docker compose up --build -d
 ```
 
-Check service status:
+### Check Service Status
 
 ```bash
 docker compose ps
 ```
 
-View application logs:
+### View Application Logs
 
 ```bash
 docker compose logs -f web
 ```
 
-View database logs:
+### View Database Logs
 
 ```bash
 docker compose logs -f db
 ```
 
-Check the API:
+### Verify the API
 
 ```bash
 curl http://localhost:8001/health
 ```
 
-Open the interactive documentation:
+### Open API Documentation
 
-`http://localhost:8001/docs`
+```text
+http://localhost:8001/docs
+```
 
-Stop the services:
+### Stop the Services
 
 ```bash
 docker compose down
 ```
 
-To remove the Compose volumes as well, use `docker compose down -v`. This deletes the persisted database data.
+To remove the Compose volumes as well:
 
+```bash
+docker compose down -v
+```
 
-### Database Migrations
+**Warning:** Removing volumes deletes persisted database data. Do not use this command when you need to preserve the database.
 
+## Database Migrations
 
-Alembic manages database schema changes.
+Alembic manages database schema changes and migration history.
 
 Apply migrations:
 
@@ -249,106 +314,111 @@ Check whether the SQLAlchemy models and migration history are synchronized:
 alembic check
 ```
 
+## Testing
 
-### Testing
+The automated test suite uses pytest, an isolated SQLite test database, and mocked external dependencies.
 
-
-The automated tests use pytest, an isolated in-memory SQLite database, and mocked external dependencies.
-
-Run the test suite:
+Run the tests:
 
 ```bash
 pytest -v
 ```
 
-The tests cover application behavior without requiring a live Amazon Bedrock invocation.
+The test environment avoids requiring a live Amazon Bedrock invocation for ordinary application tests.
 
-The project test suite has passed locally, with **15 tests passing**.
+**Verified test result:** 15 tests passing locally.
 
+The test suite validates application behavior independently of live AWS services.
 
-### AWS Bedrock Integration
+## Amazon Bedrock Integration
 
+The application uses Amazon Bedrock Converse to process text extracted from PDF invoices and return structured invoice information.
 
-The application uses Amazon Bedrock Converse to process extracted invoice text and return structured invoice information.
+The configured AI model uses an Amazon Nova Micro inference profile.
 
-The project was tested with Amazon Bedrock using configured AWS credentials. The Docker test setup mounts local AWS credentials into the application container for development.
+The integration requires:
 
-For a production deployment, an EC2 IAM role should be used instead of mounting local credentials. The required Bedrock permissions and inference profile access must be verified before deployment.
+- AWS credentials.
+- Access to Amazon Bedrock in the configured region.
+- Appropriate Bedrock permissions.
+- Access to the configured inference profile.
 
+The project has been tested with Amazon Bedrock using configured AWS credentials.
 
-### Infrastructure as Code
+For production deployment, an EC2 IAM instance profile should be used instead of mounting local AWS credentials into the application container.
 
+Required Bedrock permissions and inference profile access must be verified before deployment.
+
+## Infrastructure as Code
 
 The `terraform/` directory contains infrastructure configuration for a planned AWS deployment.
 
 The configuration includes:
 
-- Amazon Linux 2023 ARM64 EC2 instance.
-- `t4g.micro` instance type.
-- IAM instance profile.
-- Security group configuration.
-- Encrypted 8 GB gp3 root volume.
-- AWS provider configuration for the `eu-north-1` region.
+| Resource | Configuration |
+|---|---|
+| Operating System | Amazon Linux 2023 |
+| Architecture | ARM64 |
+| EC2 Instance Type | `t4g.micro` |
+| IAM | EC2 instance profile |
+| Networking | Security group |
+| Root Storage | Encrypted 8 GB gp3 volume |
+| AWS Region | `eu-north-1` |
 
-Terraform formatting and validation are included in the CI workflow.
+Terraform formatting and validation are included in the GitHub Actions workflow.
 
-**Deployment status:** The Terraform configuration has been formatted and validated locally and through CI. AWS infrastructure has not been provisioned by this project. No Terraform apply has been performed.
+**Deployment status:** The Terraform configuration has been formatted and validated locally and through CI. AWS infrastructure has not been provisioned by this project. No `terraform apply` has been performed.
 
+## Continuous Integration
 
-### Continuous Integration
+GitHub Actions automatically validates the project when code is pushed or a pull request targets the `main` branch.
 
+The workflow includes two jobs.
 
-GitHub Actions runs automated checks when changes are pushed to the repository or pull requests target the `main` branch.
-
-The workflow includes two jobs:
-
-#### Python tests
+### Python Tests
 
 - Sets up Python 3.12.
 - Installs project dependencies.
 - Runs the pytest test suite.
-- Uses a test database and placeholder configuration.
-- Does not invoke Amazon Bedrock or require AWS credentials.
+- Uses test database and placeholder configuration.
+- Does not invoke Amazon Bedrock or require live AWS credentials.
 
-#### Terraform validation
+### Terraform Validation
 
 - Sets up Terraform.
 - Checks formatting using `terraform fmt -check -recursive`.
 - Initializes Terraform without configuring a remote backend.
 - Validates the Terraform configuration.
 
-The workflow does not run `terraform plan` or `terraform apply`, and it does not provision AWS resources.
+The workflow does not execute `terraform plan` or `terraform apply`, and it does not provision AWS resources.
 
+## Security Considerations
 
-### Security Considerations
-
-
-- PDF uploads are checked before processing.
-- File size is limited to 10 MB.
-- Database operations use SQLAlchemy.
-- Real credentials should be stored outside the repository.
+- Uploaded PDF files are validated before processing.
+- File uploads are limited to 10 MB.
+- Invoice records and actions require API key authentication.
+- Authentication fails closed when an API key is not configured.
+- Database access is handled through SQLAlchemy.
+- Real credentials must remain outside the repository.
 - `.env` files containing secrets should not be committed.
 - Production AWS access should use IAM roles rather than long-lived local credentials.
 - Human review is required for invoices flagged for review.
+- Sensitive invoice documents should have appropriate access and retention controls.
 
+## Current Limitations
 
-### Current Limitations
-
-
-- Invoice extraction depends on the quality and readability of the uploaded PDF.
-- AI-extracted information requires validation.
-- Potential duplicates require human review.
-- The application currently provides API-based review rather than a separate frontend interface.
-- AWS deployment has not yet been performed.
+- Extraction accuracy depends on PDF quality and readability.
+- AI-generated fields require validation.
+- Potential duplicate invoices require human review.
+- The application provides API-based review rather than a separate frontend interface.
+- AWS infrastructure deployment has not yet been performed.
 - Production IAM permissions and Bedrock inference profile access still require deployment verification.
 
+## Project Status
 
-### Project Status
+The application has been tested locally and through Docker Compose.
 
-
-The project has been tested locally and through Docker Compose.
-
-Verified functionality includes:
+### Verified Functionality
 
 - PDF upload and validation.
 - PDF text extraction.
@@ -365,13 +435,28 @@ Verified functionality includes:
 
 The Docker Compose end-to-end test successfully uploaded an invoice, processed and persisted its information, retrieved the record, and approved it through the review endpoint.
 
-**AWS infrastructure deployment remains pending.**
+<badge color="success">Local and CI validation completed</badge>
 
+<badge color="warning">AWS infrastructure deployment pending</badge>
 
-### Repository
+## Potential Enhancements
 
+- Dedicated frontend for invoice review.
+- Support for scanned PDFs through OCR.
+- More advanced duplicate matching.
+- Invoice extraction confidence scoring.
+- Structured audit trails for review decisions.
+- Background processing for large document workloads.
+- Automated invoice retention and deletion policies.
+- Production AWS deployment.
+- Centralized monitoring and alerting.
+- Infrastructure provisioning through Terraform.
 
-GitHub: https://github.com/umararshad0/ai-invoice-processor
+## Project Outcome
+
+AI Invoice Processor combines document processing, generative AI, backend API development, relational database management, and human review into a structured invoice automation workflow.
+
+The implementation demonstrates how AI-extracted information can be validated, persisted, reviewed, and managed through authenticated API operations, while Docker Compose, automated testing, and Terraform validation support repeatable development and deployment preparation.
 
 ## Author
 
