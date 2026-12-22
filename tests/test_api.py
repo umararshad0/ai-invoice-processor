@@ -192,3 +192,80 @@ def test_invoice_rejection(client):
     assert response.status_code == 200
     assert response.json()["invoice"]["status"] == "rejected"
 
+
+
+def test_approval_creates_audit_log(client):
+    upload_response = upload_test_invoice(client)
+    invoice_id = upload_response.json()["invoice_id"]
+
+    review_response = client.post(
+        f"/invoices/{invoice_id}/review",
+        json={"action": "approve"},
+    )
+    assert review_response.status_code == 200
+
+    audit_response = client.get(f"/invoices/{invoice_id}/audit")
+
+    assert audit_response.status_code == 200
+    data = audit_response.json()
+
+    assert data["count"] == 1
+    event = data["audit_history"][0]
+    assert event["action"] == "approve"
+    assert event["previous_status"] == "pending_review"
+    assert event["new_status"] == "approved"
+
+
+def test_rejection_creates_audit_log(client):
+    upload_response = upload_test_invoice(client)
+    invoice_id = upload_response.json()["invoice_id"]
+
+    review_response = client.post(
+        f"/invoices/{invoice_id}/review",
+        json={"action": "reject"},
+    )
+    assert review_response.status_code == 200
+
+    audit_response = client.get(f"/invoices/{invoice_id}/audit")
+
+    assert audit_response.status_code == 200
+    event = audit_response.json()["audit_history"][0]
+
+    assert event["action"] == "reject"
+    assert event["previous_status"] == "pending_review"
+    assert event["new_status"] == "rejected"
+
+
+def test_correction_creates_audit_log(client):
+    upload_test_invoice(client)
+    duplicate_response = upload_test_invoice(client)
+    invoice_id = duplicate_response.json()["invoice_id"]
+
+    correction_response = client.patch(
+        f"/invoices/{invoice_id}",
+        json={"invoice_number": "TEST-1002"},
+    )
+
+    assert correction_response.status_code == 200
+    assert correction_response.json()["invoice"]["status"] == "pending_review"
+
+    audit_response = client.get(f"/invoices/{invoice_id}/audit")
+
+    assert audit_response.status_code == 200
+    data = audit_response.json()
+
+    assert data["count"] == 1
+    event = data["audit_history"][0]
+
+    assert event["action"] == "correct"
+    assert event["previous_status"] == "needs_review"
+    assert event["new_status"] == "pending_review"
+    assert event["changes"]["invoice_number"]["old"] == "TEST-1001"
+    assert event["changes"]["invoice_number"]["new"] == "TEST-1002"
+
+
+def test_audit_history_for_unknown_invoice_returns_404(client):
+    response = client.get("/invoices/9999/audit")
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Invoice not found."

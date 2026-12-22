@@ -3,6 +3,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
+from app.models.audit_log import AuditLog
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
@@ -333,14 +334,20 @@ def get_invoice_file(
 
 
 @router.patch("/{invoice_id}")
+
+@router.patch("/{invoice_id}")
 def correct_invoice(
     invoice_id: int,
     correction: InvoiceCorrection,
     db: Session = Depends(get_db),
 ):
-    invoice = db.query(Invoice).filter(Invoice.id == invoice_id).first()
+    invoice = db.query(Invoice).filter(
+        Invoice.id == invoice_id
+    ).first()
+
     if invoice is None:
         raise HTTPException(status_code=404, detail="Invoice not found.")
+
     if invoice.status != "needs_review":
         raise HTTPException(
             status_code=409,
@@ -348,10 +355,21 @@ def correct_invoice(
         )
 
     updates = correction.model_dump(exclude_unset=True)
+
     if not updates:
         raise HTTPException(status_code=400, detail="No corrections were supplied.")
 
+    previous_status = invoice.status
+    changes = {}
+
     for field, value in updates.items():
+        old_value = getattr(invoice, field)
+
+        changes[field] = {
+            "old": str(old_value) if old_value is not None else None,
+            "new": str(value) if value is not None else None,
+        }
+
         setattr(invoice, field, value)
 
     validation = validate_invoice_data({
@@ -364,11 +382,15 @@ def correct_invoice(
         "total_amount": invoice.total_amount,
         "currency": invoice.currency,
     })
+
     if not validation["valid"]:
         db.rollback()
         raise HTTPException(
             status_code=422,
-            detail={"message": "Corrections are still invalid.", "errors": validation["errors"]},
+            detail={
+                "message": "Corrections are still invalid.",
+                "errors": validation["errors"],
+            },
         )
 
     possible_duplicate = (
@@ -383,50 +405,66 @@ def correct_invoice(
         .order_by(Invoice.id.asc())
         .first()
     )
-    invoice.duplicate_of_invoice_id = possible_duplicate.id if possible_duplicate else None
+
+    invoice.duplicate_of_invoice_id = (
+        possible_duplicate.id if possible_duplicate else None
+    )
     invoice.status = "needs_review" if possible_duplicate else "pending_review"
+
+    db.add(AuditLog(
+        invoice_id=invoice.id,
+        action="correct",
+        previous_status=previous_status,
+        new_status=invoice.status,
+        changes=changes,
+    ))
+
     db.commit()
     db.refresh(invoice)
+
     return {
         "message": "Invoice corrected and returned to review.",
         "duplicate": possible_duplicate is not None,
         "invoice": invoice_to_dict(invoice),
     }
 
-
 @router.post("/{invoice_id}/review")
 def review_invoice(
     invoice_id: int,
     review: ReviewRequest,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
 ):
     invoice = db.query(Invoice).filter(
         Invoice.id == invoice_id
     ).first()
 
     if invoice is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Invoice not found."
-        )
+        raise HTTPException(status_code=404, detail="Invoice not found.")
 
     if invoice.status not in ["pending_review", "needs_review"]:
         raise HTTPException(
             status_code=409,
-            detail="This invoice has already been reviewed."
+            detail="This invoice has already been reviewed.",
         )
 
     if review.action == "approve":
         if invoice.status == "needs_review":
             raise HTTPException(
                 status_code=409,
-                detail="This invoice needs correction before approval."
+                detail="This invoice needs correction before approval.",
             )
-
         invoice.status = "approved"
 
     elif review.action == "reject":
         invoice.status = "rejected"
+
+    db.add(AuditLog(
+        invoice_id=invoice.id,
+        action=review.action,
+        previous_status="pending_review",
+        new_status=invoice.status,
+        changes={"review_action": review.action},
+    ))
 
     db.commit()
     db.refresh(invoice)
@@ -437,6 +475,43 @@ def review_invoice(
             if review.action == "approve"
             else "Invoice rejected successfully."
         ),
-        "invoice": invoice_to_dict(invoice)
+        "invoice": invoice_to_dict(invoice),
     }
+@router.get("/{invoice_id}/audit")
+def get_invoice_audit_history(
+    invoice_id: int,
+    db: Session = Depends(get_db),
+):
+    invoice = db.query(Invoice).filter(
+        Invoice.id == invoice_id
+    ).first()
 
+    if invoice is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Invoice not found.",
+        )
+
+    logs = (
+        db.query(AuditLog)
+        .filter(AuditLog.invoice_id == invoice_id)
+        .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+        .all()
+    )
+
+    return {
+        "invoice_id": invoice_id,
+        "count": len(logs),
+        "audit_history": [
+            {
+                "id": log.id,
+                "action": log.action,
+                "previous_status": log.previous_status,
+                "new_status": log.new_status,
+                "changes": log.changes,
+                "created_at": log.created_at.isoformat()
+                if log.created_at else None,
+            }
+            for log in logs
+        ],
+    }
