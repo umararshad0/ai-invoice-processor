@@ -95,3 +95,17 @@ def test_invalid_currency():
         for error in result["errors"]
     )
 
+
+
+def test_due_date_before_invoice_date():
+    data = valid_invoice()
+    data["invoice_date"] = "2026-10-15"
+    data["due_date"] = "2026-09-15"
+
+    result = validate_invoice_data(data)
+
+    assert result["valid"] is False
+    assert any(
+        "Due date cannot be earlier" in error
+        for error in result["errors"]
+    )

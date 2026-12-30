@@ -19,15 +19,20 @@ def validate_invoice_data(data: dict) -> dict:
 
     # Validate dates
     date_fields = ["invoice_date", "due_date"]
+    parsed_dates = {}
 
     for field in date_fields:
         value = data.get(field)
-
         if value is not None:
             try:
-                date.fromisoformat(value)
+                parsed_dates[field] = date.fromisoformat(value)
             except (ValueError, TypeError):
                 errors.append(f"{field} must use YYYY-MM-DD format.")
+
+    # Due date must not be earlier than invoice date
+    if all(field in parsed_dates for field in date_fields):
+        if parsed_dates["due_date"] < parsed_dates["invoice_date"]:
+            errors.append("Due date cannot be earlier than invoice date.")
 
     # Validate monetary values
     amount_fields = ["subtotal", "tax_amount", "total_amount"]
