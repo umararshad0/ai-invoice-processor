@@ -430,3 +430,21 @@ def test_rejection_audit_records_actual_previous_status(client):
 
     history = client.get(f"/invoices/{duplicate_id}/audit").json()["audit_history"]
     assert history[0]["previous_status"] == "needs_review"
+
+
+def test_absent_optional_field_does_not_force_review(client, monkeypatch):
+    use_extraction(monkeypatch, confidence={"tax_rate": 0})
+
+    data = upload_test_invoice(client).json()
+
+    assert data["status"] == "pending_review"
+    assert data["invoice"]["low_confidence_fields"] == []
+
+
+def test_absent_total_still_requires_review(client, monkeypatch):
+    use_extraction(monkeypatch, confidence={"total_amount": 0}, total_amount=None)
+
+    data = upload_test_invoice(client).json()
+
+    assert data["status"] == "needs_review"
+    assert data["invoice"]["low_confidence_fields"] == ["total_amount"]

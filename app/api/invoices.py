@@ -17,7 +17,10 @@ from app.database import get_db
 from app.models.invoice import Invoice
 from app.models.invoice_line_item import InvoiceLineItem
 from app.services.pdf_extractor import extract_pdf_text
-from app.services.bedrock_service import extract_invoice_data
+from app.services.bedrock_service import (
+    CONFIDENCE_FIELDS,
+    extract_invoice_data,
+)
 from app.services.invoice_validator import (
     validate_invoice_data,
     validate_line_items,
@@ -35,6 +38,21 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 UPLOAD_DIR = PROJECT_ROOT / "uploads"
 
 MAX_FILE_SIZE = 10 * 1024 * 1024
+CONFIDENCE_THRESHOLD = 70
+# Many valid invoices omit these, so their absence is not a reason for review.
+OPTIONAL_FIELDS = {"due_date", "tax_rate"}
+
+
+def find_low_confidence_fields(values: dict, scores: dict | None) -> list[str]:
+    if not scores:
+        return []
+
+    return sorted(
+        field
+        for field in CONFIDENCE_FIELDS
+        if not (field in OPTIONAL_FIELDS and values.get(field) is None)
+        and scores.get(field, 0) < CONFIDENCE_THRESHOLD
+    )
 
 
 
@@ -107,23 +125,9 @@ async def upload_invoice(
             detail="Invoice AI extraction did not return confidence scores."
         )
 
-    confidence_fields = {
-        "invoice_number",
-        "supplier_name",
-        "invoice_date",
-        "due_date",
-        "subtotal",
-        "tax_amount",
-        "tax_rate",
-        "total_amount",
-        "currency",
-    }
-
-    low_confidence_fields = [
-        field
-        for field in confidence_fields
-        if confidence_scores.get(field, 0) < 70
-    ]
+    low_confidence_fields = find_low_confidence_fields(
+        invoice_data, confidence_scores
+    )
 
     # 5. Extract and validate line items
     line_items_data = invoice_data.pop("line_items", [])
@@ -276,6 +280,10 @@ async def upload_invoice(
                 str(invoice.tax_amount)
                 if invoice.tax_amount is not None else None
             ),
+            "tax_rate": (
+                str(invoice.tax_rate)
+                if invoice.tax_rate is not None else None
+            ),
             "total_amount": (
                 str(invoice.total_amount)
                 if invoice.total_amount is not None else None
@@ -283,11 +291,7 @@ async def upload_invoice(
             "currency": invoice.currency,
             "line_items": [line_item_to_dict(item) for item in invoice.line_items],
             "confidence_scores": invoice.confidence_scores,
-            "low_confidence_fields": [
-                field
-                for field, score in (invoice.confidence_scores or {}).items()
-                if score < 70
-            ]
+            "low_confidence_fields": low_confidence_fields,
         }
     }
 
@@ -329,6 +333,10 @@ def invoice_to_dict(invoice: Invoice):
             str(invoice.tax_amount)
             if invoice.tax_amount is not None else None
         ),
+        "tax_rate": (
+            str(invoice.tax_rate)
+            if invoice.tax_rate is not None else None
+        ),
         "total_amount": (
             str(invoice.total_amount)
             if invoice.total_amount is not None else None
@@ -336,11 +344,10 @@ def invoice_to_dict(invoice: Invoice):
         "currency": invoice.currency,
         "line_items": [line_item_to_dict(item) for item in invoice.line_items],
         "confidence_scores": invoice.confidence_scores,
-        "low_confidence_fields": [
-            field
-            for field, score in (invoice.confidence_scores or {}).items()
-            if getattr(invoice, field, None) is not None and score < 70
-        ],
+        "low_confidence_fields": find_low_confidence_fields(
+            {f: getattr(invoice, f) for f in CONFIDENCE_FIELDS},
+            invoice.confidence_scores,
+        ),
         "status": invoice.status,
         "duplicate_of_invoice_id": invoice.duplicate_of_invoice_id,
         "source_filename": invoice.source_filename,
