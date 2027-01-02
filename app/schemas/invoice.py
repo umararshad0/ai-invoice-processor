@@ -11,5 +11,12 @@ class InvoiceCorrection(BaseModel):
     due_date: date | None = None
     subtotal: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
     tax_amount: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
+    tax_rate: Decimal | None = Field(
+        default=None,
+        ge=0,
+        le=100,
+        max_digits=5,
+        decimal_places=2
+    )
     total_amount: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
     currency: str | None = Field(default=None, min_length=3, max_length=3)

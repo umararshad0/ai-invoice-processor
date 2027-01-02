@@ -199,3 +199,178 @@ def test_kwd_accepts_three_decimal_places():
     result = validate_invoice_data(data)
 
     assert result["valid"] is True
+def test_valid_tax_rate():
+
+    data = valid_invoice()
+    data["tax_rate"] = "18"
+
+    result = validate_invoice_data(data)
+
+    assert result["valid"] is True
+    assert result["errors"] == []
+
+
+def test_valid_ten_percent_tax_rate():
+
+    data = valid_invoice()
+    data["tax_rate"] = "10"
+    data["tax_amount"] = "100"
+    data["total_amount"] = "1100"
+
+    result = validate_invoice_data(data)
+
+    assert result["valid"] is True
+
+
+def test_rejects_incorrect_tax_calculation():
+
+    data = valid_invoice()
+    data["tax_rate"] = "18"
+    data["tax_amount"] = "150"
+    data["total_amount"] = "1150"
+
+    result = validate_invoice_data(data)
+
+    assert result["valid"] is False
+    assert any(
+        "Tax amount does not match" in error
+        for error in result["errors"]
+    )
+
+
+def test_accepts_zero_tax_rate():
+
+    data = valid_invoice()
+    data["tax_rate"] = "0"
+    data["tax_amount"] = "0"
+    data["total_amount"] = "1000"
+
+    result = validate_invoice_data(data)
+
+    assert result["valid"] is True
+
+
+def test_rejects_negative_tax_rate():
+
+    data = valid_invoice()
+    data["tax_rate"] = "-5"
+
+    result = validate_invoice_data(data)
+
+    assert result["valid"] is False
+
+
+def test_rejects_tax_rate_above_100():
+
+    data = valid_invoice()
+    data["tax_rate"] = "101"
+
+    result = validate_invoice_data(data)
+
+    assert result["valid"] is False
+
+
+def test_rejects_nan_tax_rate():
+
+    data = valid_invoice()
+    data["tax_rate"] = "NaN"
+
+    result = validate_invoice_data(data)
+
+    assert result["valid"] is False
+
+
+def test_rejects_infinite_tax_rate():
+
+    data = valid_invoice()
+    data["tax_rate"] = "Infinity"
+
+    result = validate_invoice_data(data)
+
+    assert result["valid"] is False
+
+
+def test_requires_subtotal_when_tax_rate_is_provided():
+
+    data = valid_invoice()
+    data["subtotal"] = None
+    data["tax_rate"] = "18"
+
+    result = validate_invoice_data(data)
+
+    assert result["valid"] is False
+    assert any("Subtotal is required" in error for error in result["errors"])
+
+
+def test_requires_tax_amount_when_tax_rate_is_provided():
+
+    data = valid_invoice()
+    data["tax_amount"] = None
+    data["tax_rate"] = "18"
+
+    result = validate_invoice_data(data)
+
+    assert result["valid"] is False
+    assert any("Tax amount is required" in error for error in result["errors"])
+
+
+def test_tax_calculation_respects_jpy_precision():
+
+    data = valid_invoice()
+    data["currency"] = "JPY"
+    data["subtotal"] = "1000"
+    data["tax_rate"] = "10"
+    data["tax_amount"] = "100"
+    data["total_amount"] = "1100"
+
+    result = validate_invoice_data(data)
+
+    assert result["valid"] is True
+
+
+def test_tax_calculation_uses_currency_rounding():
+
+    data = valid_invoice()
+    data["subtotal"] = "100.05"
+    data["tax_rate"] = "10"
+    data["tax_amount"] = "10.01"
+    data["total_amount"] = "110.06"
+
+    result = validate_invoice_data(data)
+
+    assert result["valid"] is True
+
+
+def test_missing_tax_rate_preserves_existing_validation():
+
+    data = valid_invoice()
+
+    result = validate_invoice_data(data)
+
+    assert result["valid"] is True
+    assert result["errors"] == []
+
+
+def test_accepts_tax_rate_with_two_decimal_places():
+    data = valid_invoice()
+    data["tax_rate"] = "18.25"
+    data["tax_amount"] = "18.25"
+    data["subtotal"] = "100.00"
+    data["total_amount"] = "118.25"
+
+    result = validate_invoice_data(data)
+
+    assert result["valid"] is True
+
+
+def test_rejects_tax_rate_with_more_than_two_decimal_places():
+    data = valid_invoice()
+    data["tax_rate"] = "18.255"
+    data["tax_amount"] = "18.26"
+    data["subtotal"] = "100.00"
+    data["total_amount"] = "118.26"
+
+    result = validate_invoice_data(data)
+
+    assert result["valid"] is False
+    assert any("tax_rate" in error for error in result["errors"])

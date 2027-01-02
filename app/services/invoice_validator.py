@@ -1,5 +1,6 @@
 from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+
 CURRENCY_DECIMAL_PLACES = {
     "USD": 2,
     "EUR": 2,
@@ -18,7 +19,7 @@ CURRENCY_DECIMAL_PLACES = {
 def validate_invoice_data(data: dict) -> dict:
     errors = []
 
-    # Check required text fields
+    # Validate required text fields
     required_fields = [
         "invoice_number",
         "supplier_name",
@@ -36,6 +37,7 @@ def validate_invoice_data(data: dict) -> dict:
 
     for field in date_fields:
         value = data.get(field)
+
         if value is not None:
             try:
                 parsed_dates[field] = date.fromisoformat(value)
@@ -80,6 +82,7 @@ def validate_invoice_data(data: dict) -> dict:
 
     # Validate currency
     currency = data.get("currency")
+    decimal_places = 2
 
     if currency is not None:
         if (
@@ -88,22 +91,74 @@ def validate_invoice_data(data: dict) -> dict:
             or not currency.isalpha()
         ):
             errors.append("Currency must be a three-letter code.")
+            currency = None
         else:
             currency = currency.upper()
-            decimal_places = CURRENCY_DECIMAL_PLACES.get(currency)
+            decimal_places = CURRENCY_DECIMAL_PLACES.get(currency, 2)
 
-            if decimal_places is not None:
-                for field, amount in amounts.items():
-                    if amount != amount.quantize(
-                        Decimal(1).scaleb(-decimal_places)
-                    ):
-                        errors.append(
-                            f"{field} exceeds the allowed "
-                            f"{decimal_places} decimal places "
-                            f"for {currency}."
-                        )
+            for field, amount in amounts.items():
+                if amount != amount.quantize(
+                    Decimal(1).scaleb(-decimal_places)
+                ):
+                    errors.append(
+                        f"{field} exceeds the allowed "
+                        f"{decimal_places} decimal places "
+                        f"for {currency}."
+                    )
+
+    # Validate tax rate
+    tax_rate_value = data.get("tax_rate")
+
+    if tax_rate_value is not None:
+        try:
+            tax_rate = Decimal(str(tax_rate_value))
+
+            if (
+                not tax_rate.is_finite()
+                or tax_rate < 0
+                or tax_rate > 100
+                or (
+                    tax_rate.is_finite()
+                    and tax_rate != tax_rate.quantize(Decimal("0.01"))
+                )
+            ):
+                raise InvalidOperation
+
+        except (InvalidOperation, ValueError, TypeError):
+            errors.append(
+                "tax_rate must be between 0 and 100 with at most 2 decimal places."
+            )
+
+        else:
+            # A supplied tax rate requires both subtotal and tax amount.
+            if "subtotal" not in amounts:
+                errors.append(
+                    "Subtotal is required when tax_rate is provided."
+                )
+
+            if "tax_amount" not in amounts:
+                errors.append(
+                    "Tax amount is required when tax_rate is provided."
+                )
+
+            # Verify calculated tax when both amounts are valid.
+            if (
+                "subtotal" in amounts
+                and "tax_amount" in amounts
+            ):
+                expected_tax = (
+                    amounts["subtotal"] * tax_rate / Decimal("100")
+                ).quantize(
+                    Decimal(1).scaleb(-decimal_places),
+                    rounding=ROUND_HALF_UP,
+                )
+
+                if expected_tax != amounts["tax_amount"]:
+                    errors.append(
+                        "Tax amount does not match subtotal and tax rate."
+                    )
 
     return {
         "valid": len(errors) == 0,
-        "errors": errors
+        "errors": errors,
     }
