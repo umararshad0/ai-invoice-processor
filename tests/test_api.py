@@ -66,6 +66,7 @@ def client(tmp_path, monkeypatch):
             "tax_amount": 180.00,
             "total_amount": 1180.00,
             "currency": "USD",
+            "line_items": [],
             "confidence": {
                 "invoice_number": 98,
                 "supplier_name": 95,
@@ -324,3 +325,70 @@ def test_low_confidence_invoice_requires_review(client, monkeypatch):
     assert data["status"] == "needs_review"
     assert data["invoice"]["confidence_scores"] == expected_confidence
     assert data["invoice"]["low_confidence_fields"] == ["total_amount"]
+
+
+
+def test_invoice_line_items_are_persisted_and_returned(client, monkeypatch):
+    extracted = invoice_api.extract_invoice_data("Sample invoice text")
+    extracted["line_items"] = [{
+        "description": "Product A",
+        "quantity": 2,
+        "unit_price": 500,
+        "tax_rate": 18,
+        "tax_amount": 180,
+        "line_total": 1180,
+    }]
+    monkeypatch.setattr(
+        invoice_api,
+        "extract_invoice_data",
+        lambda text: extracted,
+    )
+
+    upload_response = upload_test_invoice(client)
+    assert upload_response.status_code == 200
+
+    invoice_id = upload_response.json()["invoice_id"]
+    upload_item = upload_response.json()["invoice"]["line_items"][0]
+
+    assert upload_item["description"] == "Product A"
+    assert upload_item["quantity"] == "2.0000"
+    assert upload_item["unit_price"] == "500.0000"
+    assert upload_item["tax_amount"] == "180.0000"
+    assert upload_item["line_total"] == "1180.0000"
+
+    detail_response = client.get(f"/invoices/{invoice_id}")
+    assert detail_response.status_code == 200
+    assert len(detail_response.json()["line_items"]) == 1
+
+    list_response = client.get("/invoices/")
+    assert list_response.status_code == 200
+    assert len(list_response.json()["invoices"][0]["line_items"]) == 1
+
+
+def test_invalid_line_item_requires_invoice_review(client, monkeypatch):
+    extracted = invoice_api.extract_invoice_data("Sample invoice text")
+    extracted["line_items"] = [{
+        "description": "Product A",
+        "quantity": 2,
+        "unit_price": 500,
+        "tax_rate": 18,
+        "tax_amount": 180,
+        "line_total": 1000,
+    }]
+    monkeypatch.setattr(
+        invoice_api,
+        "extract_invoice_data",
+        lambda text: extracted,
+    )
+
+    response = upload_test_invoice(client)
+
+    assert response.status_code == 200
+    data = response.json()
+
+    assert data["status"] == "needs_review"
+    assert data["validation"]["valid"] is False
+    assert any(
+        "line total does not match" in error
+        for error in data["validation"]["errors"]
+    )

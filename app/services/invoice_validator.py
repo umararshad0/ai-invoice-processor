@@ -162,3 +162,103 @@ def validate_invoice_data(data: dict) -> dict:
         "valid": len(errors) == 0,
         "errors": errors,
     }
+
+
+
+def validate_line_items(line_items: list, currency: str | None = None) -> dict:
+    """Validate extracted invoice line items using Decimal arithmetic."""
+    errors = []
+
+    if not isinstance(line_items, list):
+        return {
+            "valid": False,
+            "errors": ["Line items must be a list."],
+        }
+
+    currency = currency.upper() if isinstance(currency, str) else None
+    decimal_places = CURRENCY_DECIMAL_PLACES.get(currency, 2)
+    rounding_unit = Decimal(1).scaleb(-decimal_places)
+
+    for index, item in enumerate(line_items):
+        prefix = f"Line item {index + 1}"
+
+        if not isinstance(item, dict):
+            errors.append(f"{prefix} must be an object.")
+            continue
+
+        description = item.get("description")
+        if (
+            not isinstance(description, str)
+            or not description.strip()
+            or len(description) > 500
+        ):
+            errors.append(f"{prefix}: description is missing or invalid.")
+
+        amounts = {}
+
+        for field in ("quantity", "unit_price", "tax_amount", "line_total"):
+            try:
+                value = Decimal(str(item.get(field)))
+                if not value.is_finite() or value < 0:
+                    raise InvalidOperation
+                amounts[field] = value
+            except (InvalidOperation, ValueError, TypeError):
+                errors.append(
+                    f"{prefix}: {field} must be a valid non-negative number."
+                )
+
+        if "quantity" in amounts and amounts["quantity"] <= 0:
+            errors.append(f"{prefix}: quantity must be greater than zero.")
+
+        tax_rate = None
+        if item.get("tax_rate") is not None:
+            try:
+                tax_rate = Decimal(str(item["tax_rate"]))
+                if (
+                    not tax_rate.is_finite()
+                    or tax_rate < 0
+                    or tax_rate > 100
+                    or tax_rate != tax_rate.quantize(Decimal("0.01"))
+                ):
+                    raise InvalidOperation
+            except (InvalidOperation, ValueError, TypeError):
+                errors.append(
+                    f"{prefix}: tax_rate must be between 0 and 100 "
+                    "with at most 2 decimal places."
+                )
+                tax_rate = None
+
+        if all(
+            field in amounts
+            for field in ("quantity", "unit_price", "tax_amount", "line_total")
+        ):
+            expected_total = (
+                amounts["quantity"] * amounts["unit_price"]
+                + amounts["tax_amount"]
+            ).quantize(rounding_unit, rounding=ROUND_HALF_UP)
+
+            actual_total = amounts["line_total"].quantize(
+                rounding_unit,
+                rounding=ROUND_HALF_UP,
+            )
+
+            if expected_total != actual_total:
+                errors.append(
+                    f"{prefix}: line total does not match quantity, "
+                    "unit price, and tax amount."
+                )
+
+        for field in ("tax_amount", "line_total"):
+            if field in amounts and amounts[field] != amounts[field].quantize(
+                rounding_unit,
+                rounding=ROUND_HALF_UP,
+            ):
+                errors.append(
+                    f"{prefix}: {field} exceeds the allowed "
+                    f"{decimal_places} decimal places for {currency or 'the currency'}."
+                )
+
+    return {
+        "valid": len(errors) == 0,
+        "errors": errors,
+    }
