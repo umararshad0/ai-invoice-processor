@@ -119,3 +119,35 @@ def test_due_date_same_as_invoice_date():
     result = validate_invoice_data(data)
 
     assert result["valid"] is True
+
+
+def test_rejects_non_finite_monetary_amount():
+    data = valid_invoice()
+    data["subtotal"] = float("inf")
+
+    result = validate_invoice_data(data)
+
+    assert result["valid"] is False
+    assert any("subtotal" in error for error in result["errors"])
+
+
+def test_rejects_nan_monetary_amount():
+    data = valid_invoice()
+    data["tax_amount"] = "NaN"
+
+    result = validate_invoice_data(data)
+
+    assert result["valid"] is False
+    assert any("tax_amount" in error for error in result["errors"])
+
+
+def test_accepts_zero_value_invoice():
+    data = valid_invoice()
+    data["subtotal"] = 0
+    data["tax_amount"] = 0
+    data["total_amount"] = 0
+
+    result = validate_invoice_data(data)
+
+    assert result["valid"] is True
+    assert result["errors"] == []
