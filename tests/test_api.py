@@ -392,3 +392,41 @@ def test_invalid_line_item_requires_invoice_review(client, monkeypatch):
         "line total does not match" in error
         for error in data["validation"]["errors"]
     )
+
+
+def use_extraction(monkeypatch, confidence=None, **overrides):
+    base = invoice_api.extract_invoice_data("Sample invoice text")
+    base.update(overrides)
+    base["confidence"].update(confidence or {})
+    monkeypatch.setattr(
+        invoice_api,
+        "extract_invoice_data",
+        lambda text: {**base, "confidence": dict(base["confidence"])},
+    )
+
+
+def test_header_correction_does_not_bypass_line_item_errors(client, monkeypatch):
+    use_extraction(monkeypatch, line_items=[{
+        "description": "Product A",
+        "quantity": 2,
+        "unit_price": 500,
+        "tax_rate": 18,
+        "tax_amount": 180,
+        "line_total": 1,
+    }])
+    invoice_id = upload_test_invoice(client).json()["invoice_id"]
+
+    response = client.patch(f"/invoices/{invoice_id}", json={"currency": "USD"})
+
+    assert response.status_code == 422
+    assert client.get(f"/invoices/{invoice_id}").json()["status"] == "needs_review"
+
+
+def test_rejection_audit_records_actual_previous_status(client):
+    upload_test_invoice(client)
+    duplicate_id = upload_test_invoice(client).json()["invoice_id"]
+
+    client.post(f"/invoices/{duplicate_id}/review", json={"action": "reject"})
+
+    history = client.get(f"/invoices/{duplicate_id}/audit").json()["audit_history"]
+    assert history[0]["previous_status"] == "needs_review"

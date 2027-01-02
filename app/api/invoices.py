@@ -416,8 +416,6 @@ def get_invoice_file(
 
 
 @router.patch("/{invoice_id}")
-
-@router.patch("/{invoice_id}")
 def correct_invoice(
     invoice_id: int,
     correction: InvoiceCorrection,
@@ -466,7 +464,15 @@ def correct_invoice(
         "currency": invoice.currency,
     })
 
-    if not validation["valid"]:
+    # Re-check stored line items so that editing a header field cannot
+    # clear a line-item failure and make the invoice approvable.
+    line_validation = validate_line_items(
+        [line_item_to_dict(item) for item in invoice.line_items],
+        invoice.currency,
+    )
+    validation["errors"].extend(line_validation["errors"])
+
+    if validation["errors"]:
         db.rollback()
         raise HTTPException(
             status_code=422,
@@ -530,6 +536,8 @@ def review_invoice(
             detail="This invoice has already been reviewed.",
         )
 
+    previous_status = invoice.status
+
     if review.action == "approve":
         if invoice.status == "needs_review":
             raise HTTPException(
@@ -544,7 +552,7 @@ def review_invoice(
     db.add(AuditLog(
         invoice_id=invoice.id,
         action=review.action,
-        previous_status="pending_review",
+        previous_status=previous_status,
         new_status=invoice.status,
         changes={"review_action": review.action},
     ))
