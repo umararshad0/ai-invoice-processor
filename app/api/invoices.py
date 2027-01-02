@@ -546,6 +546,22 @@ def correct_invoice(
     previous_status = invoice.status
     changes = {}
 
+    if "line_items" in updates:
+        new_items = updates.pop("line_items")
+
+        if new_items is None:
+            raise HTTPException(
+                status_code=422,
+                detail="line_items must be a list. Omit it to keep current items.",
+            )
+
+        old_items = [line_item_to_dict(item) for item in invoice.line_items]
+        invoice.line_items = [InvoiceLineItem(**item) for item in new_items]
+        changes["line_items"] = {
+            "old": old_items,
+            "new": [line_item_to_dict(item) for item in invoice.line_items],
+        }
+
     for field, value in updates.items():
         old_value = getattr(invoice, field)
 
