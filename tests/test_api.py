@@ -576,3 +576,56 @@ def test_unreadable_field_must_be_addressed_by_correction(client, monkeypatch):
 
     assert response.status_code == 200
     assert response.json()["invoice"]["status"] == "pending_review"
+
+
+def corrected_item(**overrides):
+    item = {
+        "description": "Product A",
+        "quantity": "2",
+        "unit_price": "500",
+        "tax_amount": "180",
+        "line_total": "1180",
+    }
+    return {**item, **overrides}
+
+
+def upload_with_bad_line(client, monkeypatch):
+    use_extraction(monkeypatch, line_items=[{
+        "description": "Product A",
+        "quantity": 2,
+        "unit_price": 500,
+        "tax_rate": None,
+        "tax_amount": 180,
+        "line_total": 1,
+    }])
+    return f"/invoices/{upload_test_invoice(client).json()['invoice_id']}"
+
+
+def test_line_items_can_be_corrected_and_approved(client, monkeypatch):
+    url = upload_with_bad_line(client, monkeypatch)
+
+    response = client.patch(url, json={"line_items": [corrected_item()]})
+
+    assert response.status_code == 200
+    assert response.json()["invoice"]["status"] == "pending_review"
+    items = client.get(url).json()["line_items"]
+    assert [item["line_total"] for item in items] == ["1180.0000"]
+    change = client.get(f"{url}/audit").json()["audit_history"][0]["changes"]
+    assert change["line_items"]["old"][0]["line_total"] == "1.0000"
+    approval = client.post(f"{url}/review", json={"action": "approve"})
+    assert approval.status_code == 200
+
+
+@pytest.mark.parametrize("line_items", [
+    None,
+    [corrected_item(quantity="0")],
+    [corrected_item(line_total="5")],
+])
+def test_invalid_line_item_correction_changes_nothing(client, monkeypatch, line_items):
+    url = upload_with_bad_line(client, monkeypatch)
+    before = client.get(url).json()
+
+    response = client.patch(url, json={"line_items": line_items})
+
+    assert response.status_code == 422
+    assert client.get(url).json() == before
