@@ -151,3 +151,51 @@ def test_accepts_zero_value_invoice():
 
     assert result["valid"] is True
     assert result["errors"] == []
+
+
+def test_usd_rejects_more_than_two_decimal_places():
+    data = valid_invoice()
+    data["subtotal"] = "1000.123"
+    data["total_amount"] = "1180.123"
+
+    result = validate_invoice_data(data)
+
+    assert result["valid"] is False
+    assert any("USD" in error for error in result["errors"])
+
+
+def test_jpy_accepts_zero_decimal_places():
+    data = valid_invoice()
+    data["currency"] = "JPY"
+    data["subtotal"] = "1000"
+    data["tax_amount"] = "180"
+    data["total_amount"] = "1180"
+
+    result = validate_invoice_data(data)
+
+    assert result["valid"] is True
+
+
+def test_jpy_rejects_decimal_amounts():
+    data = valid_invoice()
+    data["currency"] = "JPY"
+    data["subtotal"] = "1000.50"
+    data["tax_amount"] = "180"
+    data["total_amount"] = "1180.50"
+
+    result = validate_invoice_data(data)
+
+    assert result["valid"] is False
+    assert any("JPY" in error for error in result["errors"])
+
+
+def test_kwd_accepts_three_decimal_places():
+    data = valid_invoice()
+    data["currency"] = "KWD"
+    data["subtotal"] = "1000.123"
+    data["tax_amount"] = "180.000"
+    data["total_amount"] = "1180.123"
+
+    result = validate_invoice_data(data)
+
+    assert result["valid"] is True
