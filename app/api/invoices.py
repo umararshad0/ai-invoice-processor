@@ -1,3 +1,4 @@
+import logging
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -17,13 +18,18 @@ from app.database import get_db
 from app.models.invoice import Invoice
 from app.models.invoice_line_item import InvoiceLineItem
 from app.services.pdf_extractor import extract_pdf_text
-from app.services.bedrock_service import extract_invoice_data
+from app.services.bedrock_service import (
+    CONFIDENCE_FIELDS,
+    extract_invoice_data,
+)
 from app.services.invoice_validator import (
     validate_invoice_data,
     validate_line_items,
 )
 from app.schemas.invoice import InvoiceCorrection
 from app.security import require_api_key
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/invoices",
@@ -35,11 +41,26 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 UPLOAD_DIR = PROJECT_ROOT / "uploads"
 
 MAX_FILE_SIZE = 10 * 1024 * 1024
+CONFIDENCE_THRESHOLD = 70
+# Many valid invoices omit these, so their absence is not a reason for review.
+OPTIONAL_FIELDS = {"due_date", "tax_rate"}
+
+
+def find_low_confidence_fields(values: dict, scores: dict | None) -> list[str]:
+    if not scores:
+        return []
+
+    return sorted(
+        field
+        for field in CONFIDENCE_FIELDS
+        if not (field in OPTIONAL_FIELDS and values.get(field) is None)
+        and scores.get(field, 0) < CONFIDENCE_THRESHOLD
+    )
 
 
 
 @router.post("/upload")
-async def upload_invoice(
+def upload_invoice(
     file: UploadFile = File(...),
     db: Session = Depends(get_db)
 ):
@@ -56,7 +77,7 @@ async def upload_invoice(
             detail="Invalid content type. Please upload a PDF."
         )
 
-    file_content = await file.read(MAX_FILE_SIZE + 1)
+    file_content = file.file.read(MAX_FILE_SIZE + 1)
 
     if len(file_content) > MAX_FILE_SIZE:
         raise HTTPException(
@@ -92,10 +113,12 @@ async def upload_invoice(
         if not isinstance(invoice_data, dict):
             raise ValueError("Bedrock returned an invalid data structure.")
 
-    except (RuntimeError, ValueError) as exc:
+    except (RuntimeError, ValueError):
+        # AWS errors can contain account IDs and ARNs: log, don't return them.
+        logger.exception("Invoice AI extraction failed")
         raise HTTPException(
             status_code=502,
-            detail=f"Invoice AI extraction failed: {exc}"
+            detail="Invoice AI extraction failed."
         )
 
     # 4. Separate confidence metadata from invoice values
@@ -107,23 +130,9 @@ async def upload_invoice(
             detail="Invoice AI extraction did not return confidence scores."
         )
 
-    confidence_fields = {
-        "invoice_number",
-        "supplier_name",
-        "invoice_date",
-        "due_date",
-        "subtotal",
-        "tax_amount",
-        "tax_rate",
-        "total_amount",
-        "currency",
-    }
-
-    low_confidence_fields = [
-        field
-        for field in confidence_fields
-        if confidence_scores.get(field, 0) < 70
-    ]
+    low_confidence_fields = find_low_confidence_fields(
+        invoice_data, confidence_scores
+    )
 
     # 5. Extract and validate line items
     line_items_data = invoice_data.pop("line_items", [])
@@ -276,6 +285,10 @@ async def upload_invoice(
                 str(invoice.tax_amount)
                 if invoice.tax_amount is not None else None
             ),
+            "tax_rate": (
+                str(invoice.tax_rate)
+                if invoice.tax_rate is not None else None
+            ),
             "total_amount": (
                 str(invoice.total_amount)
                 if invoice.total_amount is not None else None
@@ -283,11 +296,7 @@ async def upload_invoice(
             "currency": invoice.currency,
             "line_items": [line_item_to_dict(item) for item in invoice.line_items],
             "confidence_scores": invoice.confidence_scores,
-            "low_confidence_fields": [
-                field
-                for field, score in (invoice.confidence_scores or {}).items()
-                if score < 70
-            ]
+            "low_confidence_fields": low_confidence_fields,
         }
     }
 
@@ -329,6 +338,10 @@ def invoice_to_dict(invoice: Invoice):
             str(invoice.tax_amount)
             if invoice.tax_amount is not None else None
         ),
+        "tax_rate": (
+            str(invoice.tax_rate)
+            if invoice.tax_rate is not None else None
+        ),
         "total_amount": (
             str(invoice.total_amount)
             if invoice.total_amount is not None else None
@@ -336,11 +349,10 @@ def invoice_to_dict(invoice: Invoice):
         "currency": invoice.currency,
         "line_items": [line_item_to_dict(item) for item in invoice.line_items],
         "confidence_scores": invoice.confidence_scores,
-        "low_confidence_fields": [
-            field
-            for field, score in (invoice.confidence_scores or {}).items()
-            if getattr(invoice, field, None) is not None and score < 70
-        ],
+        "low_confidence_fields": find_low_confidence_fields(
+            {f: getattr(invoice, f) for f in CONFIDENCE_FIELDS},
+            invoice.confidence_scores,
+        ),
         "status": invoice.status,
         "duplicate_of_invoice_id": invoice.duplicate_of_invoice_id,
         "source_filename": invoice.source_filename,
@@ -416,8 +428,6 @@ def get_invoice_file(
 
 
 @router.patch("/{invoice_id}")
-
-@router.patch("/{invoice_id}")
 def correct_invoice(
     invoice_id: int,
     correction: InvoiceCorrection,
@@ -466,7 +476,15 @@ def correct_invoice(
         "currency": invoice.currency,
     })
 
-    if not validation["valid"]:
+    # Re-check stored line items so that editing a header field cannot
+    # clear a line-item failure and make the invoice approvable.
+    line_validation = validate_line_items(
+        [line_item_to_dict(item) for item in invoice.line_items],
+        invoice.currency,
+    )
+    validation["errors"].extend(line_validation["errors"])
+
+    if validation["errors"]:
         db.rollback()
         raise HTTPException(
             status_code=422,
@@ -530,6 +548,8 @@ def review_invoice(
             detail="This invoice has already been reviewed.",
         )
 
+    previous_status = invoice.status
+
     if review.action == "approve":
         if invoice.status == "needs_review":
             raise HTTPException(
@@ -544,7 +564,7 @@ def review_invoice(
     db.add(AuditLog(
         invoice_id=invoice.id,
         action=review.action,
-        previous_status="pending_review",
+        previous_status=previous_status,
         new_status=invoice.status,
         changes={"review_action": review.action},
     ))

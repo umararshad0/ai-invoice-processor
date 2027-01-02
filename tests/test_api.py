@@ -11,6 +11,7 @@ from app.database import Base, get_db
 from app.models.invoice import Invoice
 from app.config import settings
 import app.api.invoices as invoice_api
+from app.services.bedrock_service import strip_code_fence
 
 
 # Create an isolated in-memory SQLite database for tests.
@@ -392,3 +393,80 @@ def test_invalid_line_item_requires_invoice_review(client, monkeypatch):
         "line total does not match" in error
         for error in data["validation"]["errors"]
     )
+
+
+def use_extraction(monkeypatch, confidence=None, **overrides):
+    base = invoice_api.extract_invoice_data("Sample invoice text")
+    base.update(overrides)
+    base["confidence"].update(confidence or {})
+    monkeypatch.setattr(
+        invoice_api,
+        "extract_invoice_data",
+        lambda text: {**base, "confidence": dict(base["confidence"])},
+    )
+
+
+def test_header_correction_does_not_bypass_line_item_errors(client, monkeypatch):
+    use_extraction(monkeypatch, line_items=[{
+        "description": "Product A",
+        "quantity": 2,
+        "unit_price": 500,
+        "tax_rate": 18,
+        "tax_amount": 180,
+        "line_total": 1,
+    }])
+    invoice_id = upload_test_invoice(client).json()["invoice_id"]
+
+    response = client.patch(f"/invoices/{invoice_id}", json={"currency": "USD"})
+
+    assert response.status_code == 422
+    assert client.get(f"/invoices/{invoice_id}").json()["status"] == "needs_review"
+
+
+def test_rejection_audit_records_actual_previous_status(client):
+    upload_test_invoice(client)
+    duplicate_id = upload_test_invoice(client).json()["invoice_id"]
+
+    client.post(f"/invoices/{duplicate_id}/review", json={"action": "reject"})
+
+    history = client.get(f"/invoices/{duplicate_id}/audit").json()["audit_history"]
+    assert history[0]["previous_status"] == "needs_review"
+
+
+def test_absent_optional_field_does_not_force_review(client, monkeypatch):
+    use_extraction(monkeypatch, confidence={"tax_rate": 0})
+
+    data = upload_test_invoice(client).json()
+
+    assert data["status"] == "pending_review"
+    assert data["invoice"]["low_confidence_fields"] == []
+
+
+def test_absent_total_still_requires_review(client, monkeypatch):
+    use_extraction(monkeypatch, confidence={"total_amount": 0}, total_amount=None)
+
+    data = upload_test_invoice(client).json()
+
+    assert data["status"] == "needs_review"
+    assert data["invoice"]["low_confidence_fields"] == ["total_amount"]
+
+
+def test_extraction_error_details_are_not_exposed(client, monkeypatch):
+    def fail(text):
+        raise RuntimeError("arn:aws:iam::123456789012:role/secret")
+
+    monkeypatch.setattr(invoice_api, "extract_invoice_data", fail)
+
+    response = upload_test_invoice(client)
+
+    assert response.status_code == 502
+    assert response.json()["detail"] == "Invoice AI extraction failed."
+
+
+@pytest.mark.parametrize("text", [
+    '{"a": 1}',
+    '```json\n{"a": 1}\n```',
+    '```\n{"a": 1}\n```\n',
+])
+def test_strip_code_fence(text):
+    assert strip_code_fence(text) == '{"a": 1}'

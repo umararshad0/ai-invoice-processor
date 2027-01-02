@@ -1,5 +1,6 @@
 import json
 import math
+import re
 
 import boto3
 
@@ -123,6 +124,14 @@ def validate_line_items(line_items: list) -> list:
     return validated
 
 
+def strip_code_fence(text: str) -> str:
+    """Remove a Markdown code fence that models sometimes add around JSON."""
+    match = re.fullmatch(
+        r"\s*```(?:json)?\s*(.*?)\s*```\s*", text, re.DOTALL | re.IGNORECASE
+    )
+    return match.group(1) if match else text
+
+
 def extract_invoice_data(invoice_text: str) -> dict:
     """
     Extract invoice-level data, line items, and confidence scores
@@ -235,7 +244,7 @@ Invoice text:
         )
 
         response_text = response["output"]["message"]["content"][0]["text"]
-        extracted_data = json.loads(response_text)
+        extracted_data = json.loads(strip_code_fence(response_text))
 
         if not isinstance(extracted_data, dict):
             raise ValueError("Bedrock returned an invalid JSON structure.")

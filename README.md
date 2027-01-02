@@ -252,6 +252,7 @@ Docker Compose runs the FastAPI application and PostgreSQL database as separate 
 
 ```bash
 docker compose up --build -d
+docker compose exec web alembic upgrade head
 ```
 
 ### Check Service Status
@@ -325,8 +326,6 @@ pytest -v
 ```
 
 The test environment avoids requiring a live Amazon Bedrock invocation for ordinary application tests.
-
-**Verified test result:** 15 tests passing locally.
 
 The test suite validates application behavior independently of live AWS services.
 
