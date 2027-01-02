@@ -158,6 +158,7 @@ async def upload_invoice(
             due_date=due_date,
             subtotal=to_decimal(invoice_data.get("subtotal")),
             tax_amount=to_decimal(invoice_data.get("tax_amount")),
+            tax_rate=to_decimal(invoice_data.get("tax_rate")),
             total_amount=to_decimal(invoice_data.get("total_amount")),
             currency=invoice_data.get("currency"),
             status=status,
@@ -379,6 +380,7 @@ def correct_invoice(
         "due_date": invoice.due_date.isoformat() if invoice.due_date else None,
         "subtotal": invoice.subtotal,
         "tax_amount": invoice.tax_amount,
+        "tax_rate": invoice.tax_rate,
         "total_amount": invoice.total_amount,
         "currency": invoice.currency,
     })

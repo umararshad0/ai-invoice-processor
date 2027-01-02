@@ -21,6 +21,7 @@ class Invoice(Base):
 
     subtotal = Column(Numeric(12, 2), nullable=True)
     tax_amount = Column(Numeric(12, 2), nullable=True)
+    tax_rate = Column(Numeric(5, 2), nullable=True)
     total_amount = Column(Numeric(12, 2), nullable=True)
 
     currency = Column(String(3), nullable=True)

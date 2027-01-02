@@ -28,6 +28,7 @@ Extract the following fields from the invoice text:
 - due_date
 - subtotal
 - tax_amount
+- tax_rate (percentage explicitly stated on the invoice)
 - total_amount
 - currency
 
@@ -47,6 +48,7 @@ Use exactly this JSON structure:
     "due_date": null,
     "subtotal": null,
     "tax_amount": null,
+    "tax_rate": null,
     "total_amount": null,
     "currency": null
 }}
