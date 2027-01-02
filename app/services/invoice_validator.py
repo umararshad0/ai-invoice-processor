@@ -13,6 +13,9 @@ CURRENCY_DECIMAL_PLACES = {
     "KRW": 0,
     "KWD": 3,
     "BHD": 3,
+    "JOD": 3,
+    "OMR": 3,
+    "TND": 3,
 }
 
 

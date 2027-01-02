@@ -20,10 +20,10 @@ class Invoice(Base):
     invoice_date = Column(Date, nullable=True)
     due_date = Column(Date, nullable=True)
 
-    subtotal = Column(Numeric(12, 2), nullable=True)
-    tax_amount = Column(Numeric(12, 2), nullable=True)
+    subtotal = Column(Numeric(13, 3), nullable=True)
+    tax_amount = Column(Numeric(13, 3), nullable=True)
     tax_rate = Column(Numeric(5, 2), nullable=True)
-    total_amount = Column(Numeric(12, 2), nullable=True)
+    total_amount = Column(Numeric(13, 3), nullable=True)
 
     currency = Column(String(3), nullable=True)
 

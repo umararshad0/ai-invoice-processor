@@ -23,6 +23,7 @@ from app.services.bedrock_service import (
     extract_invoice_data,
 )
 from app.services.invoice_validator import (
+    CURRENCY_DECIMAL_PLACES,
     reconcile_line_items,
     validate_invoice_data,
     validate_line_items,
@@ -284,11 +285,11 @@ def upload_invoice(
                 if invoice.due_date else None
             ),
             "subtotal": (
-                str(invoice.subtotal)
+                format_amount(invoice.subtotal, invoice.currency)
                 if invoice.subtotal is not None else None
             ),
             "tax_amount": (
-                str(invoice.tax_amount)
+                format_amount(invoice.tax_amount, invoice.currency)
                 if invoice.tax_amount is not None else None
             ),
             "tax_rate": (
@@ -296,7 +297,7 @@ def upload_invoice(
                 if invoice.tax_rate is not None else None
             ),
             "total_amount": (
-                str(invoice.total_amount)
+                format_amount(invoice.total_amount, invoice.currency)
                 if invoice.total_amount is not None else None
             ),
             "currency": invoice.currency,
@@ -305,6 +306,13 @@ def upload_invoice(
             "low_confidence_fields": low_confidence_fields,
         }
     }
+
+
+def format_amount(value: Decimal, currency: str | None) -> str:
+    """Show two decimals, or three where the currency or the value needs it."""
+    places = CURRENCY_DECIMAL_PLACES.get((currency or "").upper(), 2)
+    rounded = value.quantize(Decimal(1).scaleb(-max(places, 2)))
+    return str(rounded if rounded == value else value)
 
 
 class ReviewRequest(BaseModel):
@@ -365,11 +373,11 @@ def invoice_to_dict(invoice: Invoice):
             if invoice.due_date else None
         ),
         "subtotal": (
-            str(invoice.subtotal)
+            format_amount(invoice.subtotal, invoice.currency)
             if invoice.subtotal is not None else None
         ),
         "tax_amount": (
-            str(invoice.tax_amount)
+            format_amount(invoice.tax_amount, invoice.currency)
             if invoice.tax_amount is not None else None
         ),
         "tax_rate": (
@@ -377,7 +385,7 @@ def invoice_to_dict(invoice: Invoice):
             if invoice.tax_rate is not None else None
         ),
         "total_amount": (
-            str(invoice.total_amount)
+            format_amount(invoice.total_amount, invoice.currency)
             if invoice.total_amount is not None else None
         ),
         "currency": invoice.currency,
