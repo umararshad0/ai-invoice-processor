@@ -8,7 +8,7 @@ from app.models.audit_log import AuditLog
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -23,6 +23,7 @@ from app.services.bedrock_service import (
     extract_invoice_data,
 )
 from app.services.invoice_validator import (
+    reconcile_line_items,
     validate_invoice_data,
     validate_line_items,
 )
@@ -145,6 +146,11 @@ def upload_invoice(
     validation["valid"] = (
         validation["valid"] and line_validation["valid"]
     )
+    if validation["valid"]:
+        validation["errors"] = reconcile_line_items(
+            line_items_data, invoice_data
+        )
+        validation["valid"] = not validation["errors"]
 
     # 5. Check for duplicate invoice
     duplicate_invoice = None
@@ -303,6 +309,34 @@ def upload_invoice(
 
 class ReviewRequest(BaseModel):
     action: Literal["approve", "reject"]
+    # Approves an invoice whose only validation problem is that its line
+    # items do not add up to its totals (for example, shipping charges).
+    override_reason: str | None = Field(default=None, max_length=500)
+
+
+def check_stored_invoice(invoice: Invoice) -> tuple[list[str], list[str]]:
+    """Return (blocking errors, reconciliation errors) for a saved invoice."""
+    header = {
+        "invoice_number": invoice.invoice_number,
+        "supplier_name": invoice.supplier_name,
+        "invoice_date": invoice.invoice_date.isoformat() if invoice.invoice_date else None,
+        "due_date": invoice.due_date.isoformat() if invoice.due_date else None,
+        "subtotal": invoice.subtotal,
+        "tax_amount": invoice.tax_amount,
+        "tax_rate": invoice.tax_rate,
+        "total_amount": invoice.total_amount,
+        "currency": invoice.currency,
+    }
+    items = [line_item_to_dict(item) for item in invoice.line_items]
+    errors = (
+        validate_invoice_data(header)["errors"]
+        + validate_line_items(items, invoice.currency)["errors"]
+    )
+
+    if errors:
+        return errors, []
+
+    return [], reconcile_line_items(items, header)
 
 
 def line_item_to_dict(item: InvoiceLineItem):
@@ -464,33 +498,15 @@ def correct_invoice(
 
         setattr(invoice, field, value)
 
-    validation = validate_invoice_data({
-        "invoice_number": invoice.invoice_number,
-        "supplier_name": invoice.supplier_name,
-        "invoice_date": invoice.invoice_date.isoformat() if invoice.invoice_date else None,
-        "due_date": invoice.due_date.isoformat() if invoice.due_date else None,
-        "subtotal": invoice.subtotal,
-        "tax_amount": invoice.tax_amount,
-        "tax_rate": invoice.tax_rate,
-        "total_amount": invoice.total_amount,
-        "currency": invoice.currency,
-    })
+    errors, mismatches = check_stored_invoice(invoice)
 
-    # Re-check stored line items so that editing a header field cannot
-    # clear a line-item failure and make the invoice approvable.
-    line_validation = validate_line_items(
-        [line_item_to_dict(item) for item in invoice.line_items],
-        invoice.currency,
-    )
-    validation["errors"].extend(line_validation["errors"])
-
-    if validation["errors"]:
+    if errors:
         db.rollback()
         raise HTTPException(
             status_code=422,
             detail={
                 "message": "Corrections are still invalid.",
-                "errors": validation["errors"],
+                "errors": errors,
             },
         )
 
@@ -510,7 +526,9 @@ def correct_invoice(
     invoice.duplicate_of_invoice_id = (
         possible_duplicate.id if possible_duplicate else None
     )
-    invoice.status = "needs_review" if possible_duplicate else "pending_review"
+    invoice.status = (
+        "needs_review" if possible_duplicate or mismatches else "pending_review"
+    )
 
     db.add(AuditLog(
         invoice_id=invoice.id,
@@ -525,6 +543,7 @@ def correct_invoice(
 
     return {
         "message": "Invoice corrected and returned to review.",
+        "warnings": mismatches,
         "duplicate": possible_duplicate is not None,
         "invoice": invoice_to_dict(invoice),
     }
@@ -550,12 +569,25 @@ def review_invoice(
 
     previous_status = invoice.status
 
+    changes = {"review_action": review.action}
+
     if review.action == "approve":
         if invoice.status == "needs_review":
-            raise HTTPException(
-                status_code=409,
-                detail="This invoice needs correction before approval.",
-            )
+            reason = (review.override_reason or "").strip()
+            errors, mismatches = check_stored_invoice(invoice)
+
+            if (
+                not reason
+                or errors
+                or not mismatches
+                or invoice.duplicate_of_invoice_id is not None
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail="This invoice needs correction before approval.",
+                )
+            changes["override_reason"] = reason
+            changes["overridden_errors"] = mismatches
         invoice.status = "approved"
 
     elif review.action == "reject":
@@ -566,7 +598,7 @@ def review_invoice(
         action=review.action,
         previous_status=previous_status,
         new_status=invoice.status,
-        changes={"review_action": review.action},
+        changes=changes,
     ))
 
     db.commit()

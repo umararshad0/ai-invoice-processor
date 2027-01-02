@@ -470,3 +470,60 @@ def test_extraction_error_details_are_not_exposed(client, monkeypatch):
 ])
 def test_strip_code_fence(text):
     assert strip_code_fence(text) == '{"a": 1}'
+
+
+def line(net, tax):
+    return {
+        "description": "Product A",
+        "quantity": 1,
+        "unit_price": net,
+        "tax_rate": None,
+        "tax_amount": tax,
+        "line_total": net + tax,
+    }
+
+
+@pytest.mark.parametrize("items, status", [
+    ([line(1000, 180)], "pending_review"),
+    ([line(600, 108), line(400, 72)], "pending_review"),
+    ([line(1000, 0)], "pending_review"),  # tax shown only on the invoice
+    ([line(600, 108)], "needs_review"),  # a line was missed
+    ([line(1000, 180), line(50, 9)], "needs_review"),  # an extra line
+])
+def test_line_items_are_reconciled_with_totals(client, monkeypatch, items, status):
+    use_extraction(monkeypatch, line_items=items)
+
+    assert upload_test_invoice(client).json()["status"] == status
+
+
+def test_totals_mismatch_can_be_approved_only_with_a_reason(client, monkeypatch):
+    use_extraction(monkeypatch, line_items=[line(900, 162)])
+    url = f"/invoices/{upload_test_invoice(client).json()['invoice_id']}"
+
+    assert client.post(f"{url}/review", json={"action": "approve"}).status_code == 409
+
+    corrected = client.patch(url, json={"currency": "USD"}).json()
+    assert corrected["invoice"]["status"] == "needs_review"
+    assert corrected["warnings"]
+
+    response = client.post(
+        f"{url}/review",
+        json={"action": "approve", "override_reason": "Includes shipping"},
+    )
+
+    assert response.status_code == 200
+    history = client.get(f"{url}/audit").json()["audit_history"]
+    assert history[0]["changes"]["override_reason"] == "Includes shipping"
+
+
+def test_override_cannot_approve_a_duplicate(client, monkeypatch):
+    use_extraction(monkeypatch, line_items=[line(900, 162)])
+    upload_test_invoice(client)
+    duplicate_id = upload_test_invoice(client).json()["invoice_id"]
+
+    response = client.post(
+        f"/invoices/{duplicate_id}/review",
+        json={"action": "approve", "override_reason": "Includes shipping"},
+    )
+
+    assert response.status_code == 409

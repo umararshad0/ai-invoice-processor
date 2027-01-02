@@ -83,6 +83,7 @@ The application:
 - Review protection that prevents approval when an invoice requires review.
 - Correction of flagged invoice records.
 - Valid corrections return invoices to `pending_review`.
+- Line item sums are checked against invoice totals. A mismatch is flagged and can be approved by sending `override_reason` with the review request.
 
 ### Security and Access Control
 

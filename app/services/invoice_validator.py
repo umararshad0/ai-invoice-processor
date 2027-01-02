@@ -262,3 +262,42 @@ def validate_line_items(line_items: list, currency: str | None = None) -> dict:
         "valid": len(errors) == 0,
         "errors": errors,
     }
+
+
+def reconcile_line_items(line_items: list, invoice: dict) -> list[str]:
+    """
+    Compare line item sums with the invoice totals.
+
+    Call only after the invoice and its line items have passed validation.
+    A mismatch can be legitimate (shipping, discounts), so callers should
+    send it to a human rather than treat the data as unusable.
+    """
+    if not line_items:
+        return []
+
+    def number(value):
+        return Decimal(str(value)) if value is not None else None
+
+    currency = (invoice.get("currency") or "").upper()
+    # Allow one minor unit for invoice-level versus per-line rounding.
+    tolerance = Decimal(1).scaleb(-CURRENCY_DECIMAL_PLACES.get(currency, 2))
+
+    gross = sum(number(item["line_total"]) for item in line_items)
+    tax = sum(number(item["tax_amount"]) for item in line_items)
+    subtotal = number(invoice.get("subtotal"))
+    total = number(invoice.get("total_amount"))
+    errors = []
+
+    if subtotal is not None and abs(gross - tax - subtotal) > tolerance:
+        errors.append("Line items do not add up to the subtotal.")
+
+    # With no per-line tax, line totals exclude any invoice-level tax,
+    # so they are only comparable to the total when there is no subtotal.
+    if (
+        total is not None
+        and (tax > 0 or subtotal is None)
+        and abs(gross - total) > tolerance
+    ):
+        errors.append("Line items do not add up to the total amount.")
+
+    return errors
