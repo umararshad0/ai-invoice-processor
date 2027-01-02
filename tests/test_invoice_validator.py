@@ -1,5 +1,5 @@
 
-from app.services.invoice_validator import validate_invoice_data
+from app.services.invoice_validator import validate_invoice_data, validate_line_items
 
 
 def valid_invoice():
@@ -374,3 +374,115 @@ def test_rejects_tax_rate_with_more_than_two_decimal_places():
 
     assert result["valid"] is False
     assert any("tax_rate" in error for error in result["errors"])
+
+
+# Invoice line-item validation tests
+
+def valid_line_item():
+    return {
+        "description": "Product A",
+        "quantity": "2",
+        "unit_price": "100.00",
+        "tax_rate": "10",
+        "tax_amount": "20.00",
+        "line_total": "220.00",
+    }
+
+
+def test_accepts_valid_line_item():
+    result = validate_line_items([valid_line_item()], "USD")
+    assert result["valid"] is True
+    assert result["errors"] == []
+
+
+def test_rejects_line_item_total_mismatch():
+    item = valid_line_item()
+    item["line_total"] = "210.00"
+    result = validate_line_items([item], "USD")
+    assert result["valid"] is False
+    assert any("line total does not match" in e for e in result["errors"])
+
+
+def test_rejects_zero_line_item_quantity():
+    item = valid_line_item()
+    item["quantity"] = "0"
+    result = validate_line_items([item], "USD")
+    assert result["valid"] is False
+    assert any("quantity must be greater than zero" in e for e in result["errors"])
+
+
+def test_rejects_negative_unit_price():
+    item = valid_line_item()
+    item["unit_price"] = "-100"
+    result = validate_line_items([item], "USD")
+    assert result["valid"] is False
+    assert any("unit_price" in e for e in result["errors"])
+
+
+def test_rejects_invalid_line_item_tax_rate():
+    item = valid_line_item()
+    item["tax_rate"] = "101"
+    result = validate_line_items([item], "USD")
+    assert result["valid"] is False
+    assert any("tax_rate" in e for e in result["errors"])
+
+
+def test_rejects_line_item_tax_rate_with_excess_precision():
+    item = valid_line_item()
+    item["tax_rate"] = "10.123"
+    result = validate_line_items([item], "USD")
+    assert result["valid"] is False
+    assert any("tax_rate" in e for e in result["errors"])
+
+
+def test_accepts_line_item_with_missing_tax_rate():
+    item = valid_line_item()
+    item["tax_rate"] = None
+    result = validate_line_items([item], "USD")
+    assert result["valid"] is True
+
+
+def test_accepts_jpy_line_item_rounding():
+    item = {
+        "description": "Product B",
+        "quantity": "1",
+        "unit_price": "1000",
+        "tax_rate": "10",
+        "tax_amount": "100",
+        "line_total": "1100",
+    }
+    result = validate_line_items([item], "JPY")
+    assert result["valid"] is True
+
+
+def test_rejects_invalid_line_item_description():
+    item = valid_line_item()
+    item["description"] = ""
+    result = validate_line_items([item], "USD")
+    assert result["valid"] is False
+    assert any("description" in e for e in result["errors"])
+
+
+def test_accepts_empty_line_item_list():
+    result = validate_line_items([], "USD")
+    assert result["valid"] is True
+    assert result["errors"] == []
+
+
+def test_rejects_non_list_line_items():
+    result = validate_line_items(None, "USD")
+    assert result["valid"] is False
+
+
+
+def test_rejects_line_total_exceeding_currency_precision():
+    item = valid_line_item()
+    item["line_total"] = 220.001
+
+    result = validate_line_items([item], "USD")
+
+    assert result["valid"] is False
+    assert any(
+        "line_total exceeds the allowed" in error
+        for error in result["errors"]
+    )

@@ -10,6 +10,7 @@ from app.config import settings
 from app.database import Base
 from app.models.invoice import Invoice
 from app.models.audit_log import AuditLog
+from app.models.invoice_line_item import InvoiceLineItem
 
 config = context.config
 

@@ -15,9 +15,13 @@ from pypdf.errors import PdfReadError
 
 from app.database import get_db
 from app.models.invoice import Invoice
+from app.models.invoice_line_item import InvoiceLineItem
 from app.services.pdf_extractor import extract_pdf_text
 from app.services.bedrock_service import extract_invoice_data
-from app.services.invoice_validator import validate_invoice_data
+from app.services.invoice_validator import (
+    validate_invoice_data,
+    validate_line_items,
+)
 from app.schemas.invoice import InvoiceCorrection
 from app.security import require_api_key
 
@@ -121,8 +125,17 @@ async def upload_invoice(
         if confidence_scores.get(field, 0) < 70
     ]
 
-    # 5. Validate extracted invoice values
+    # 5. Extract and validate line items
+    line_items_data = invoice_data.pop("line_items", [])
     validation = validate_invoice_data(invoice_data)
+    line_validation = validate_line_items(
+        line_items_data,
+        invoice_data.get("currency"),
+    )
+    validation["errors"].extend(line_validation["errors"])
+    validation["valid"] = (
+        validation["valid"] and line_validation["valid"]
+    )
 
     # 5. Check for duplicate invoice
     duplicate_invoice = None
@@ -192,6 +205,20 @@ async def upload_invoice(
             status=status,
             source_filename=file.filename,
             stored_filename=saved_filename,
+            line_items=[
+                InvoiceLineItem(
+                    description=item["description"],
+                    quantity=Decimal(str(item["quantity"])),
+                    unit_price=Decimal(str(item["unit_price"])),
+                    tax_rate=(
+                        Decimal(str(item["tax_rate"]))
+                        if item.get("tax_rate") is not None else None
+                    ),
+                    tax_amount=Decimal(str(item["tax_amount"])),
+                    line_total=Decimal(str(item["line_total"])),
+                )
+                for item in line_items_data
+            ],
         )
 
     except (ValueError, TypeError, ArithmeticError) as exc:
@@ -254,6 +281,7 @@ async def upload_invoice(
                 if invoice.total_amount is not None else None
             ),
             "currency": invoice.currency,
+            "line_items": [line_item_to_dict(item) for item in invoice.line_items],
             "confidence_scores": invoice.confidence_scores,
             "low_confidence_fields": [
                 field
@@ -266,6 +294,18 @@ async def upload_invoice(
 
 class ReviewRequest(BaseModel):
     action: Literal["approve", "reject"]
+
+
+def line_item_to_dict(item: InvoiceLineItem):
+    return {
+        "id": item.id,
+        "description": item.description,
+        "quantity": str(item.quantity),
+        "unit_price": str(item.unit_price),
+        "tax_rate": str(item.tax_rate) if item.tax_rate is not None else None,
+        "tax_amount": str(item.tax_amount),
+        "line_total": str(item.line_total),
+    }
 
 
 def invoice_to_dict(invoice: Invoice):
@@ -294,6 +334,7 @@ def invoice_to_dict(invoice: Invoice):
             if invoice.total_amount is not None else None
         ),
         "currency": invoice.currency,
+        "line_items": [line_item_to_dict(item) for item in invoice.line_items],
         "confidence_scores": invoice.confidence_scores,
         "low_confidence_fields": [
             field
