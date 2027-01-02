@@ -1,5 +1,18 @@
 from datetime import date
 from decimal import Decimal, InvalidOperation
+CURRENCY_DECIMAL_PLACES = {
+    "USD": 2,
+    "EUR": 2,
+    "GBP": 2,
+    "PKR": 2,
+    "INR": 2,
+    "CAD": 2,
+    "AUD": 2,
+    "JPY": 0,
+    "KRW": 0,
+    "KWD": 3,
+    "BHD": 3,
+}
 
 
 def validate_invoice_data(data: dict) -> dict:
@@ -75,6 +88,20 @@ def validate_invoice_data(data: dict) -> dict:
             or not currency.isalpha()
         ):
             errors.append("Currency must be a three-letter code.")
+        else:
+            currency = currency.upper()
+            decimal_places = CURRENCY_DECIMAL_PLACES.get(currency)
+
+            if decimal_places is not None:
+                for field, amount in amounts.items():
+                    if amount != amount.quantize(
+                        Decimal(1).scaleb(-decimal_places)
+                    ):
+                        errors.append(
+                            f"{field} exceeds the allowed "
+                            f"{decimal_places} decimal places "
+                            f"for {currency}."
+                        )
 
     return {
         "valid": len(errors) == 0,
