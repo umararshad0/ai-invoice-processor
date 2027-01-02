@@ -11,6 +11,7 @@ from app.database import Base, get_db
 from app.models.invoice import Invoice
 from app.config import settings
 import app.api.invoices as invoice_api
+from app.services.bedrock_service import strip_code_fence
 
 
 # Create an isolated in-memory SQLite database for tests.
@@ -448,3 +449,24 @@ def test_absent_total_still_requires_review(client, monkeypatch):
 
     assert data["status"] == "needs_review"
     assert data["invoice"]["low_confidence_fields"] == ["total_amount"]
+
+
+def test_extraction_error_details_are_not_exposed(client, monkeypatch):
+    def fail(text):
+        raise RuntimeError("arn:aws:iam::123456789012:role/secret")
+
+    monkeypatch.setattr(invoice_api, "extract_invoice_data", fail)
+
+    response = upload_test_invoice(client)
+
+    assert response.status_code == 502
+    assert response.json()["detail"] == "Invoice AI extraction failed."
+
+
+@pytest.mark.parametrize("text", [
+    '{"a": 1}',
+    '```json\n{"a": 1}\n```',
+    '```\n{"a": 1}\n```\n',
+])
+def test_strip_code_fence(text):
+    assert strip_code_fence(text) == '{"a": 1}'

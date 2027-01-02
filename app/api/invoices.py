@@ -1,3 +1,4 @@
+import logging
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -28,6 +29,8 @@ from app.services.invoice_validator import (
 from app.schemas.invoice import InvoiceCorrection
 from app.security import require_api_key
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(
     prefix="/invoices",
     tags=["Invoices"],
@@ -57,7 +60,7 @@ def find_low_confidence_fields(values: dict, scores: dict | None) -> list[str]:
 
 
 @router.post("/upload")
-async def upload_invoice(
+def upload_invoice(
     file: UploadFile = File(...),
     db: Session = Depends(get_db)
 ):
@@ -74,7 +77,7 @@ async def upload_invoice(
             detail="Invalid content type. Please upload a PDF."
         )
 
-    file_content = await file.read(MAX_FILE_SIZE + 1)
+    file_content = file.file.read(MAX_FILE_SIZE + 1)
 
     if len(file_content) > MAX_FILE_SIZE:
         raise HTTPException(
@@ -110,10 +113,12 @@ async def upload_invoice(
         if not isinstance(invoice_data, dict):
             raise ValueError("Bedrock returned an invalid data structure.")
 
-    except (RuntimeError, ValueError) as exc:
+    except (RuntimeError, ValueError):
+        # AWS errors can contain account IDs and ARNs: log, don't return them.
+        logger.exception("Invoice AI extraction failed")
         raise HTTPException(
             status_code=502,
-            detail=f"Invoice AI extraction failed: {exc}"
+            detail="Invoice AI extraction failed."
         )
 
     # 4. Separate confidence metadata from invoice values
