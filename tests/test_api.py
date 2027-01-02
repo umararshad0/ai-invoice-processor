@@ -65,7 +65,18 @@ def client(tmp_path, monkeypatch):
             "subtotal": 1000.00,
             "tax_amount": 180.00,
             "total_amount": 1180.00,
-            "currency": "USD"
+            "currency": "USD",
+            "confidence": {
+                "invoice_number": 98,
+                "supplier_name": 95,
+                "invoice_date": 97,
+                "due_date": 90,
+                "subtotal": 99,
+                "tax_amount": 96,
+                "tax_rate": 95,
+                "total_amount": 99,
+                "currency": 100
+            }
         }
     )
 
@@ -269,3 +280,47 @@ def test_audit_history_for_unknown_invoice_returns_404(client):
 
     assert response.status_code == 404
     assert response.json()["detail"] == "Invoice not found."
+
+
+
+def test_low_confidence_invoice_requires_review(client, monkeypatch):
+    from app.api import invoices as invoice_api
+
+    expected_confidence = {
+        "invoice_number": 98,
+        "supplier_name": 95,
+        "invoice_date": 97,
+        "due_date": 90,
+        "subtotal": 99,
+        "tax_amount": 96,
+        "tax_rate": 95,
+        "total_amount": 65,
+        "currency": 100,
+    }
+
+    extracted = {
+        "invoice_number": "TEST-LOW-1001",
+        "supplier_name": "Low Confidence Supplier",
+        "invoice_date": "2026-10-15",
+        "due_date": "2026-11-15",
+        "subtotal": 1000.00,
+        "tax_amount": 180.00,
+        "total_amount": 1180.00,
+        "currency": "USD",
+        "confidence": expected_confidence.copy(),
+    }
+
+    monkeypatch.setattr(
+        invoice_api,
+        "extract_invoice_data",
+        lambda text: extracted,
+    )
+
+    response = upload_test_invoice(client)
+
+    assert response.status_code == 200
+    data = response.json()
+
+    assert data["status"] == "needs_review"
+    assert data["invoice"]["confidence_scores"] == expected_confidence
+    assert data["invoice"]["low_confidence_fields"] == ["total_amount"]

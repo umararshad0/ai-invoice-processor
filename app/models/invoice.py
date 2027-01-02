@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Date, DateTime, Numeric, ForeignKey
+from sqlalchemy import Column, Integer, String, Date, DateTime, Numeric, ForeignKey, JSON
 from sqlalchemy.sql import func
 
 from app.database import Base
@@ -25,6 +25,8 @@ class Invoice(Base):
     total_amount = Column(Numeric(12, 2), nullable=True)
 
     currency = Column(String(3), nullable=True)
+
+    confidence_scores = Column(JSON, nullable=True)
 
     status = Column(
         String(30),
