@@ -9,8 +9,8 @@ class InvoiceCorrection(BaseModel):
     supplier_name: str | None = Field(default=None, max_length=255)
     invoice_date: date | None = None
     due_date: date | None = None
-    subtotal: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
-    tax_amount: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
+    subtotal: Decimal | None = Field(default=None, ge=0, max_digits=13, decimal_places=3)
+    tax_amount: Decimal | None = Field(default=None, ge=0, max_digits=13, decimal_places=3)
     tax_rate: Decimal | None = Field(
         default=None,
         ge=0,
@@ -18,5 +18,5 @@ class InvoiceCorrection(BaseModel):
         max_digits=5,
         decimal_places=2
     )
-    total_amount: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
+    total_amount: Decimal | None = Field(default=None, ge=0, max_digits=13, decimal_places=3)
     currency: str | None = Field(default=None, min_length=3, max_length=3)

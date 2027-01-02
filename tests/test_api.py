@@ -527,3 +527,19 @@ def test_override_cannot_approve_a_duplicate(client, monkeypatch):
     )
 
     assert response.status_code == 409
+
+
+@pytest.mark.parametrize("currency, amounts, shown", [
+    ("USD", (1000, 180, 1180), "1180.00"),
+    ("KWD", (1000.123, 180, 1180.123), "1180.123"),
+])
+def test_amounts_keep_currency_precision(client, monkeypatch, currency, amounts, shown):
+    subtotal, tax, total = amounts
+    use_extraction(
+        monkeypatch, currency=currency,
+        subtotal=subtotal, tax_amount=tax, total_amount=total,
+    )
+
+    invoice_id = upload_test_invoice(client).json()["invoice_id"]
+
+    assert client.get(f"/invoices/{invoice_id}").json()["total_amount"] == shown
