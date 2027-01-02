@@ -22,6 +22,7 @@ from app.services.bedrock_service import (
     CONFIDENCE_FIELDS,
     extract_invoice_data,
 )
+from app.services.invoice_sanitizer import sanitize_invoice_data
 from app.services.invoice_validator import (
     CURRENCY_DECIMAL_PLACES,
     reconcile_line_items,
@@ -132,6 +133,8 @@ def upload_invoice(
             detail="Invoice AI extraction did not return confidence scores."
         )
 
+    invoice_data, rejected_values = sanitize_invoice_data(invoice_data)
+
     low_confidence_fields = find_low_confidence_fields(
         invoice_data, confidence_scores
     )
@@ -152,6 +155,13 @@ def upload_invoice(
             line_items_data, invoice_data
         )
         validation["valid"] = not validation["errors"]
+
+    if rejected_values:
+        validation["errors"].extend(
+            f"{field} could not be read: {value[:100]!r}."
+            for field, value in rejected_values.items()
+        )
+        validation["valid"] = False
 
     # 5. Check for duplicate invoice
     duplicate_invoice = None
@@ -252,6 +262,20 @@ def upload_invoice(
 
     try:
         db.add(invoice)
+
+        if rejected_values:
+            # Keep the original values so a reviewer can see what was blanked.
+            db.flush()
+            db.add(AuditLog(
+                invoice_id=invoice.id,
+                action="extraction",
+                new_status=invoice.status,
+                changes={
+                    field: {"old": value, "new": None}
+                    for field, value in rejected_values.items()
+                },
+            ))
+
         db.commit()
         db.refresh(invoice)
 
@@ -313,6 +337,21 @@ def format_amount(value: Decimal, currency: str | None) -> str:
     places = CURRENCY_DECIMAL_PLACES.get((currency or "").upper(), 2)
     rounded = value.quantize(Decimal(1).scaleb(-max(places, 2)))
     return str(rounded if rounded == value else value)
+
+
+def find_unresolved_fields(db: Session, invoice: Invoice) -> set[str]:
+    """Fields blanked at upload that no correction has addressed yet."""
+    logs = db.query(AuditLog).filter(AuditLog.invoice_id == invoice.id).all()
+
+    if any(log.action == "correct" for log in logs):
+        return set()
+
+    return {
+        field
+        for log in logs
+        if log.action == "extraction"
+        for field in log.changes
+    }
 
 
 class ReviewRequest(BaseModel):
@@ -493,6 +532,17 @@ def correct_invoice(
     if not updates:
         raise HTTPException(status_code=400, detail="No corrections were supplied.")
 
+    missing = find_unresolved_fields(db, invoice) - updates.keys()
+
+    if missing:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": "Supply a value (or null) for every unreadable field.",
+                "fields": sorted(missing),
+            },
+        )
+
     previous_status = invoice.status
     changes = {}
 
@@ -589,6 +639,7 @@ def review_invoice(
                 or errors
                 or not mismatches
                 or invoice.duplicate_of_invoice_id is not None
+                or find_unresolved_fields(db, invoice)
             ):
                 raise HTTPException(
                     status_code=409,
