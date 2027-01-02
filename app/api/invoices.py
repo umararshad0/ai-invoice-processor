@@ -94,7 +94,34 @@ async def upload_invoice(
             detail=f"Invoice AI extraction failed: {exc}"
         )
 
-    # 4. Validate extracted fields
+    # 4. Separate confidence metadata from invoice values
+    confidence_scores = invoice_data.pop("confidence", None)
+
+    if not isinstance(confidence_scores, dict):
+        raise HTTPException(
+            status_code=502,
+            detail="Invoice AI extraction did not return confidence scores."
+        )
+
+    confidence_fields = {
+        "invoice_number",
+        "supplier_name",
+        "invoice_date",
+        "due_date",
+        "subtotal",
+        "tax_amount",
+        "tax_rate",
+        "total_amount",
+        "currency",
+    }
+
+    low_confidence_fields = [
+        field
+        for field in confidence_fields
+        if confidence_scores.get(field, 0) < 70
+    ]
+
+    # 5. Validate extracted invoice values
     validation = validate_invoice_data(invoice_data)
 
     # 5. Check for duplicate invoice
@@ -128,7 +155,7 @@ async def upload_invoice(
     else:
         status = (
             "pending_review"
-            if validation["valid"]
+            if validation["valid"] and not low_confidence_fields
             else "needs_review"
         )
 
@@ -161,6 +188,7 @@ async def upload_invoice(
             tax_rate=to_decimal(invoice_data.get("tax_rate")),
             total_amount=to_decimal(invoice_data.get("total_amount")),
             currency=invoice_data.get("currency"),
+            confidence_scores=confidence_scores,
             status=status,
             source_filename=file.filename,
             stored_filename=saved_filename,
@@ -225,7 +253,13 @@ async def upload_invoice(
                 str(invoice.total_amount)
                 if invoice.total_amount is not None else None
             ),
-            "currency": invoice.currency
+            "currency": invoice.currency,
+            "confidence_scores": invoice.confidence_scores,
+            "low_confidence_fields": [
+                field
+                for field, score in (invoice.confidence_scores or {}).items()
+                if score < 70
+            ]
         }
     }
 
@@ -260,6 +294,12 @@ def invoice_to_dict(invoice: Invoice):
             if invoice.total_amount is not None else None
         ),
         "currency": invoice.currency,
+        "confidence_scores": invoice.confidence_scores,
+        "low_confidence_fields": [
+            field
+            for field, score in (invoice.confidence_scores or {}).items()
+            if getattr(invoice, field, None) is not None and score < 70
+        ],
         "status": invoice.status,
         "duplicate_of_invoice_id": invoice.duplicate_of_invoice_id,
         "source_filename": invoice.source_filename,
