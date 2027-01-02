@@ -543,3 +543,36 @@ def test_amounts_keep_currency_precision(client, monkeypatch, currency, amounts,
     invoice_id = upload_test_invoice(client).json()["invoice_id"]
 
     assert client.get(f"/invoices/{invoice_id}").json()["total_amount"] == shown
+
+
+@pytest.mark.parametrize("field, value", [
+    ("due_date", "15/11/2026"),
+    ("total_amount", "1,180.00"),
+    ("total_amount", 1e50),
+    ("currency", "EURO"),
+    ("invoice_number", "X" * 101),
+    ("tax_rate", "18%"),
+])
+def test_unreadable_value_is_saved_for_review(client, monkeypatch, field, value):
+    use_extraction(monkeypatch, **{field: value})
+
+    response = upload_test_invoice(client)
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "needs_review"
+    url = f"/invoices/{response.json()['invoice_id']}"
+    assert client.get(url).json()[field] is None
+    history = client.get(f"{url}/audit").json()["audit_history"]
+    assert history[0]["changes"][field]["old"] == str(value)
+
+
+def test_unreadable_field_must_be_addressed_by_correction(client, monkeypatch):
+    use_extraction(monkeypatch, due_date="15/11/2026")
+    url = f"/invoices/{upload_test_invoice(client).json()['invoice_id']}"
+
+    assert client.patch(url, json={"currency": "USD"}).status_code == 422
+
+    response = client.patch(url, json={"due_date": "2026-11-15"})
+
+    assert response.status_code == 200
+    assert response.json()["invoice"]["status"] == "pending_review"
